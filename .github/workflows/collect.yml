@@ -1,0 +1,106 @@
+name: Collect Cluj Transit & Weather Data
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      duration_sec:
+        description: "Micro-batch polling duration in seconds"
+        required: false
+        default: "780"
+      poll_interval_sec:
+        description: "Optional override for polling interval (seconds)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: late-cj-collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+
+    steps:
+      - name: Checkout main repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install Python 3.12 and runtime dependencies
+        run: |
+          uv python install 3.12
+          uv sync --no-dev --python 3.12
+
+      - name: Prepare orphan data-snapshots checkout
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          rm -rf _data_snapshots
+
+          if git ls-remote --exit-code --heads "$REMOTE_URL" data-snapshots >/dev/null 2>&1; then
+            git clone --depth 1 --branch data-snapshots --single-branch "$REMOTE_URL" _data_snapshots
+          else
+            mkdir -p _data_snapshots
+            git -C _data_snapshots init
+            git -C _data_snapshots checkout --orphan data-snapshots
+            git -C _data_snapshots remote add origin "$REMOTE_URL"
+            cat << 'EOF' > _data_snapshots/README.md
+          # late.cj · `data-snapshots`
+
+          Automated raw Parquet & GTFS snapshots collected by `.github/workflows/collect.yml` on `main`.
+          Kept on an orphan branch so scheduled data commits stay separate from human code history.
+          EOF
+            git -C _data_snapshots config user.name "github-actions[bot]"
+            git -C _data_snapshots config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C _data_snapshots add README.md
+            git -C _data_snapshots commit -m "chore(data): initialize data-snapshots branch"
+          fi
+
+          git -C _data_snapshots config user.name "github-actions[bot]"
+          git -C _data_snapshots config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Run Tranzy + Open-Meteo + GTFS collector
+        env:
+          TRANZY_API_KEY: ${{ secrets.TRANZY_API_KEY }}
+          POLL_INTERVAL_SEC: ${{ inputs.poll_interval_sec || vars.POLL_INTERVAL_SEC }}
+          DURATION_SEC: ${{ inputs.duration_sec || '780' }}
+        run: |
+          uv run --no-dev python -m src.ingest.run_collector \
+            --output-dir _data_snapshots \
+            --duration-sec "${DURATION_SEC}"
+
+      - name: Commit and push snapshots with rebase retry
+        run: |
+          cd _data_snapshots
+          git add raw/
+          if git diff --cached --quiet; then
+            echo "No new snapshot files to commit."
+            exit 0
+          fi
+
+          STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git commit -m "chore(data): snapshot ${STAMP}"
+
+          for attempt in 1 2 3 4 5; do
+            if git push origin data-snapshots; then
+              echo "Pushed data-snapshots on attempt ${attempt}."
+              exit 0
+            fi
+            echo "Push failed (attempt ${attempt}); fetching and rebasing..."
+            sleep $((attempt * 3))
+            if git ls-remote --exit-code --heads origin data-snapshots >/dev/null 2>&1; then
+              git fetch --depth 1 origin data-snapshots
+              git rebase origin/data-snapshots
+            fi
+          done
+
+          echo "Failed to push to data-snapshots after 5 attempts." >&2
+          exit 1

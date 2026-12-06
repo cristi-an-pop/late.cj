@@ -221,3 +221,19 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# late.cj data & artifacts
+data/raw/
+data/raw_dry_run/
+data/processed/
+data/gtfs/
+!data/sample/
+!data/sample/**
+!data/external/
+!data/external/**
+*.parquet
+*.zip
+mlruns/
+mlartifacts/
+_data_snapshots/
+.DS_Store
