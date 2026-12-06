@@ -28,10 +28,10 @@ jobs:
 
     steps:
       - name: Checkout main repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v4
+        uses: astral-sh/setup-uv@v10
 
       - name: Install Python 3.12 and runtime dependencies
         run: |
@@ -48,8 +48,9 @@ jobs:
           if git ls-remote --exit-code --heads "$REMOTE_URL" data-snapshots >/dev/null 2>&1; then
             git clone --depth 1 --branch data-snapshots --single-branch "$REMOTE_URL" _data_snapshots
           else
+            OBJ_FMT="$(git rev-parse --show-object-format)"
             mkdir -p _data_snapshots
-            git -C _data_snapshots init
+            git -C _data_snapshots init --object-format="${OBJ_FMT}"
             git -C _data_snapshots checkout --orphan data-snapshots
             git -C _data_snapshots remote add origin "$REMOTE_URL"
             cat << 'EOF' > _data_snapshots/README.md
