@@ -2,13 +2,17 @@ name: Collect Cluj Transit & Weather Data
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
-      duration_sec:
-        description: "Micro-batch polling duration in seconds"
+      chunks:
+        description: "Number of sequential micro-batch chunks (4 x 840s ≈ 56m)"
         required: false
-        default: "780"
+        default: "4"
+      chunk_duration_sec:
+        description: "Micro-batch polling duration per chunk in seconds"
+        required: false
+        default: "840"
       poll_interval_sec:
         description: "Optional override for polling interval (seconds)"
         required: false
@@ -24,7 +28,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 330
 
     steps:
       - name: Checkout main repository
@@ -68,40 +72,48 @@ jobs:
           git -C _data_snapshots config user.name "github-actions[bot]"
           git -C _data_snapshots config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Run Tranzy + Open-Meteo + GTFS collector
+      - name: Run incremental Tranzy + Open-Meteo + GTFS collector
         env:
           TRANZY_API_KEY: ${{ secrets.TRANZY_API_KEY }}
           POLL_INTERVAL_SEC: ${{ inputs.poll_interval_sec || vars.POLL_INTERVAL_SEC }}
-          DURATION_SEC: ${{ inputs.duration_sec || '780' }}
+          CHUNKS: ${{ inputs.chunks || '4' }}
+          CHUNK_SEC: ${{ inputs.chunk_duration_sec || '840' }}
         run: |
-          uv run --no-dev python -m src.ingest.run_collector \
-            --output-dir _data_snapshots \
-            --duration-sec "${DURATION_SEC}"
+          for chunk in $(seq 1 "${CHUNKS}"); do
+            echo "=== Starting chunk ${chunk}/${CHUNKS} (${CHUNK_SEC}s) ==="
+            uv run --no-dev python -m src.ingest.run_collector \
+              --output-dir _data_snapshots \
+              --duration-sec "${CHUNK_SEC}"
 
-      - name: Commit and push snapshots with rebase retry
-        run: |
-          cd _data_snapshots
-          git add raw/
-          if git diff --cached --quiet; then
-            echo "No new snapshot files to commit."
-            exit 0
-          fi
+            (
+              cd _data_snapshots
+              git add raw/
+              if git diff --cached --quiet; then
+                echo "Chunk ${chunk}/${CHUNKS}: no new snapshot files to commit."
+                exit 0
+              fi
 
-          STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          git commit -m "chore(data): snapshot ${STAMP}"
+              STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              git commit -m "chore(data): snapshot ${STAMP} (chunk ${chunk}/${CHUNKS})"
 
-          for attempt in 1 2 3 4 5; do
-            if git push origin data-snapshots; then
-              echo "Pushed data-snapshots on attempt ${attempt}."
-              exit 0
-            fi
-            echo "Push failed (attempt ${attempt}); fetching and rebasing..."
-            sleep $((attempt * 3))
-            if git ls-remote --exit-code --heads origin data-snapshots >/dev/null 2>&1; then
-              git fetch --depth 1 origin data-snapshots
-              git rebase origin/data-snapshots
-            fi
+              pushed=0
+              for attempt in 1 2 3 4 5; do
+                if git push origin data-snapshots; then
+                  echo "Pushed data-snapshots (chunk ${chunk}/${CHUNKS}) on attempt ${attempt}."
+                  pushed=1
+                  break
+                fi
+                echo "Push failed (attempt ${attempt}); fetching and rebasing..."
+                sleep $((attempt * 3))
+                if git ls-remote --exit-code --heads origin data-snapshots >/dev/null 2>&1; then
+                  git fetch --depth 1 origin data-snapshots
+                  git rebase origin/data-snapshots
+                fi
+              done
+
+              if [ "${pushed}" -ne 1 ]; then
+                echo "Failed to push chunk ${chunk}/${CHUNKS} after 5 attempts." >&2
+                exit 1
+              fi
+            ) || exit 1
           done
-
-          echo "Failed to push to data-snapshots after 5 attempts." >&2
-          exit 1
