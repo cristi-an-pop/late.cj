@@ -2,17 +2,17 @@ name: Collect Cluj Transit & Weather Data
 
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "17 */4 * * *"
   workflow_dispatch:
     inputs:
       chunks:
-        description: "Number of sequential micro-batch chunks (4 x 840s ≈ 56m)"
+        description: "Number of sequential micro-batch chunks (12 x 1185s ≈ 3h 55m)"
         required: false
-        default: "4"
+        default: "12"
       chunk_duration_sec:
         description: "Micro-batch polling duration per chunk in seconds"
         required: false
-        default: "840"
+        default: "1185"
       poll_interval_sec:
         description: "Optional override for polling interval (seconds)"
         required: false
@@ -76,8 +76,8 @@ jobs:
         env:
           TRANZY_API_KEY: ${{ secrets.TRANZY_API_KEY }}
           POLL_INTERVAL_SEC: ${{ inputs.poll_interval_sec || vars.POLL_INTERVAL_SEC }}
-          CHUNKS: ${{ inputs.chunks || '4' }}
-          CHUNK_SEC: ${{ inputs.chunk_duration_sec || '840' }}
+          CHUNKS: ${{ inputs.chunks || '12' }}
+          CHUNK_SEC: ${{ inputs.chunk_duration_sec || '1185' }}
         run: |
           for chunk in $(seq 1 "${CHUNKS}"); do
             echo "=== Starting chunk ${chunk}/${CHUNKS} (${CHUNK_SEC}s) ==="

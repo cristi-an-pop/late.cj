@@ -11,7 +11,7 @@ collector:
   active_poll_interval_sec: 30
   overnight_poll_interval_sec: 300
   stale_ping_max_age_sec: 600
-  batch_duration_sec: 780
+  batch_duration_sec: 1185
   gtfs_url: "https://external.gtfs.ro/cluj/CLUJ.zip"
   tranzy_base_url: "https://api.tranzy.ai/v1/opendata"
   open_meteo_url: "https://api.open-meteo.com/v1/forecast"

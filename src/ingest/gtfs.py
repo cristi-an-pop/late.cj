@@ -2,13 +2,13 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import os
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 import requests
 from src.ingest.config import to_agency_local_time
+from src.io_utils import write_bytes_atomic
 
 
 def snapshot_gtfs(
@@ -37,11 +37,7 @@ def snapshot_gtfs(
             raise ValueError("Downloaded GTFS archive is missing required stops.txt or stop_times.txt")
 
     sha256 = hashlib.sha256(raw_bytes).hexdigest()
-    day_dir.mkdir(parents=True, exist_ok=True)
-
-    tmp_zip = zip_path.with_suffix(".zip.tmp")
-    tmp_zip.write_bytes(raw_bytes)
-    os.replace(tmp_zip, zip_path)
+    write_bytes_atomic(raw_bytes, zip_path)
 
     metadata = {
         "downloaded_at_utc": now_utc.isoformat(),
@@ -52,9 +48,7 @@ def snapshot_gtfs(
         "etag": resp.headers.get("ETag") or resp.headers.get("Etag"),
         "files": files,
     }
-    tmp_meta = meta_path.with_suffix(".json.tmp")
-    tmp_meta.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp_meta, meta_path)
+    write_bytes_atomic((json.dumps(metadata, indent=2) + "\n").encode("utf-8"), meta_path)
 
     return {
         "status": "written",

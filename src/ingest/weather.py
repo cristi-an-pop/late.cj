@@ -1,13 +1,11 @@
 from __future__ import annotations
-import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 import pyarrow as pa
-import pyarrow.parquet as pq
 import requests
-
 from src.ingest.config import to_agency_local_time
+from src.io_utils import write_parquet_atomic
 
 CURRENT_VARIABLES = [
     "temperature_2m",
@@ -40,14 +38,6 @@ def _parse_om_utc(ts_str: str) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)
-
-
-def _write_table(rows: list[dict[str, Any]], out_path: Path) -> None:
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    table = pa.Table.from_pylist(rows)
-    tmp_path = out_path.with_suffix(".parquet.tmp")
-    pq.write_table(table, tmp_path, compression="zstd")
-    os.replace(tmp_path, out_path)
 
 
 def collect_weather(
@@ -91,7 +81,7 @@ def collect_weather(
     for var in CURRENT_VARIABLES:
         val = current_block.get(var)
         current_row[var] = float(val) if val is not None else None
-    _write_table([current_row], current_path)
+    write_parquet_atomic(pa.Table.from_pylist([current_row]), current_path)
 
     floor_hour_utc = now_utc.replace(minute=0, second=0, microsecond=0)
     hourly_block = payload["hourly"]
@@ -113,7 +103,7 @@ def collect_weather(
                 row[var] = float(val) if val is not None else None
             forecast_rows.append(row)
 
-    _write_table(forecast_rows, forecast_path)
+    write_parquet_atomic(pa.Table.from_pylist(forecast_rows), forecast_path)
 
     return {
         "status": "written",

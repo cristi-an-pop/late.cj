@@ -1,14 +1,13 @@
 from __future__ import annotations
-import os
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 import pyarrow as pa
-import pyarrow.parquet as pq
 import requests
 from src.ingest.config import resolve_poll_interval, to_agency_local_time
+from src.io_utils import write_parquet_atomic
 
 VEHICLES_SCHEMA = pa.schema(
     [
@@ -127,6 +126,17 @@ def filter_and_normalize_vehicles(
     return normalized, dropped
 
 
+def _tranzy_headers(api_key: str, agency_id: int, etag: str | None = None) -> dict[str, str]:
+    headers = {
+        "X-API-KEY": api_key,
+        "X-Agency-Id": str(agency_id),
+        "Accept": "application/json",
+    }
+    if etag:
+        headers["If-None-Match"] = etag
+    return headers
+
+
 def fetch_vehicles_once(
     session: requests.Session,
     base_url: str,
@@ -137,13 +147,7 @@ def fetch_vehicles_once(
 ) -> FetchResult:
     """Perform one conditional GET /vehicles call against the Tranzy OpenData API."""
     url = f"{base_url.rstrip('/')}/vehicles"
-    headers = {
-        "X-API-KEY": api_key,
-        "X-Agency-Id": str(agency_id),
-        "Accept": "application/json",
-    }
-    if etag:
-        headers["If-None-Match"] = etag
+    headers = _tranzy_headers(api_key=api_key, agency_id=agency_id, etag=etag)
 
     try:
         resp = session.get(url, headers=headers, timeout=timeout)
@@ -185,13 +189,9 @@ def deduplicate_vehicle_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]
 
 def write_vehicles_parquet(rows: list[dict[str, Any]], out_path: Path) -> Path:
     """Write normalized vehicle rows atomically to a zstd-compressed Parquet file."""
-    out_path.parent.mkdir(parents=True, exist_ok=True)
     columns = {field.name: [row[field.name] for row in rows] for field in VEHICLES_SCHEMA}
     table = pa.Table.from_pydict(columns, schema=VEHICLES_SCHEMA)
-    tmp_path = out_path.with_suffix(".parquet.tmp")
-    pq.write_table(table, tmp_path, compression="zstd")
-    os.replace(tmp_path, out_path)
-    return out_path
+    return write_parquet_atomic(table, out_path)
 
 
 def collect_vehicle_batch(
@@ -309,24 +309,15 @@ def snapshot_tranzy_static(
         return {"status": "skipped_existing", "date": f"{local_dt:%Y-%m-%d}"}
 
     base_url = cfg["collector"]["tranzy_base_url"].rstrip("/")
-    agency_id = str(cfg["agency"]["id"])
-    headers = {
-        "X-API-KEY": api_key,
-        "X-Agency-Id": agency_id,
-        "Accept": "application/json",
-    }
+    headers = _tranzy_headers(api_key=api_key, agency_id=int(cfg["agency"]["id"]))
 
-    day_dir.mkdir(parents=True, exist_ok=True)
     counts: dict[str, int] = {}
     with requests.Session() as session:
         for ep, out_path in targets.items():
             resp = session.get(f"{base_url}/{ep}", headers=headers, timeout=30)
             resp.raise_for_status()
             rows = resp.json()
-            table = pa.Table.from_pylist(rows)
-            tmp_path = out_path.with_suffix(".parquet.tmp")
-            pq.write_table(table, tmp_path, compression="zstd")
-            os.replace(tmp_path, out_path)
+            write_parquet_atomic(pa.Table.from_pylist(rows), out_path)
             counts[ep] = len(rows)
 
     return {"status": "written", "date": f"{local_dt:%Y-%m-%d}", "counts": counts}
