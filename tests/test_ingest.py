@@ -75,7 +75,7 @@ def test_resolve_poll_interval_precedence(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.delenv("POLL_INTERVAL_SEC", raising=False)
     assert resolve_poll_interval(active_utc, cfg) == 30
-    assert resolve_poll_interval(overnight_utc, cfg) == 300
+    assert resolve_poll_interval(overnight_utc, cfg) == 60
 
     monkeypatch.setenv("POLL_INTERVAL_SEC", "45")
     assert resolve_poll_interval(active_utc, cfg) == 45

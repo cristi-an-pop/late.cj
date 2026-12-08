@@ -137,6 +137,7 @@ def load_weather_hourly(
         rain = cur.get("rain")
         snow = cur.get("snowfall")
         temp = cur.get("temperature_2m")
+        is_snowing = bool(pd.notna(snow) and snow > 0)
 
         rows.append(
             {
@@ -159,8 +160,10 @@ def load_weather_hourly(
                 "fc_1h_wind_speed_10m": fc.get("wind_speed_10m") if fc is not None else None,
                 "fc_1h_visibility": fc.get("visibility") if fc is not None else None,
                 "fc_1h_weather_code": fc.get("weather_code") if fc is not None else None,
-                "is_raining": bool((pd.notna(precip) and precip > 0) or (pd.notna(rain) and rain > 0)),
-                "is_snowing": bool(pd.notna(snow) and snow > 0),
+                "is_raining": bool(
+                    (pd.notna(rain) and rain > 0) or (pd.notna(precip) and precip > 0 and not is_snowing)
+                ),
+                "is_snowing": is_snowing,
                 "is_freezing": bool(pd.notna(temp) and temp <= 0.0),
                 "source": "real",
             }

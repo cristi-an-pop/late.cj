@@ -187,7 +187,7 @@ def test_load_weather_hourly_prefers_1h_forecast_without_leakage(tmp_path: Path)
     row = wdf.iloc[0]
     assert row["fc_1h_temperature_2m"] == pytest.approx(-1.5)
     assert row["fc_1h_precipitation"] == pytest.approx(0.3)
-    assert bool(row["is_raining"]) is True
+    assert bool(row["is_raining"]) is False
     assert bool(row["is_snowing"]) is True
     assert bool(row["is_freezing"]) is True
     assert set(wdf.columns) == set(WEATHER_HOURLY_SCHEMA.names)

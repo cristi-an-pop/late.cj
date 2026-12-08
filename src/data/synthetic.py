@@ -79,7 +79,7 @@ def _generate_synthetic_weather(
                 "fc_1h_wind_speed_10m": fc_wind,
                 "fc_1h_visibility": fc_vis,
                 "fc_1h_weather_code": wcode,
-                "is_raining": bool(precip > 0.0 or rain > 0.0),
+                "is_raining": bool(rain > 0.0 or (precip > 0.0 and snowfall <= 0.0)),
                 "is_snowing": bool(snowfall > 0.0),
                 "is_freezing": bool(temp_c <= 0.0),
                 "source": "synthetic",

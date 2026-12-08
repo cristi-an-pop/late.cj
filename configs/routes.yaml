@@ -9,7 +9,7 @@ collector:
   active_hours_start_eet: "04:30"
   active_hours_end_eet: "00:15"
   active_poll_interval_sec: 30
-  overnight_poll_interval_sec: 300
+  overnight_poll_interval_sec: 60
   stale_ping_max_age_sec: 600
   batch_duration_sec: 1185
   gtfs_url: "https://external.gtfs.ro/cluj/CLUJ.zip"
