@@ -15,7 +15,6 @@ import numpy as np
 import pandas as pd
 
 from src.io_utils import git_repo_root
-from src.io_utils import git_repo_root
 from src.labelling.geometry import (
     latlon_to_xy,
     polyline_cumulative_length,
