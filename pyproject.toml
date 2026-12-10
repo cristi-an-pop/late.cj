@@ -20,6 +20,8 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
+    "ipykernel>=6.29",
+    "nbclient>=0.10",
 ]
 ml = [
     "lightgbm>=4.5",
@@ -27,6 +29,13 @@ ml = [
     "mlflow>=2.18",
     "streamlit>=1.40",
     "plotly>=5.24",
+    "scipy>=1.13",
+    "matplotlib>=3.9",
+    "nbformat>=5.10",
+]
+foundation = [
+    "chronos-forecasting>=2.0",
+    "torch>=2.2",
 ]
 
 [tool.hatch.build.targets.wheel]
