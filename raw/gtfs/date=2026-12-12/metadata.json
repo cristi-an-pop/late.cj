@@ -1,0 +1,18 @@
+{
+  "downloaded_at_utc": "2026-12-11T22:10:38.913281+00:00",
+  "source_url": "https://external.gtfs.ro/cluj/CLUJ.zip",
+  "sha256": "81205e321cd21ed2deeb9cc0b5fef9f32f35c8f7c0773acfd8155eb411a0e9f9",
+  "size_bytes": 1763164,
+  "last_modified": "Sun, 15 Nov 2026 23:23:31 GMT",
+  "etag": "\"6afa3ef3-1ae75c\"",
+  "files": [
+    "agency.txt",
+    "calendar.txt",
+    "frequencies.txt",
+    "routes.txt",
+    "shapes.txt",
+    "stop_times.txt",
+    "stops.txt",
+    "trips.txt"
+  ]
+}
