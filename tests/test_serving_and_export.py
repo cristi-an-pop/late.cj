@@ -25,7 +25,7 @@ from src.models.pyfunc_model import LateCJForecaster
 from src.registry.export_champion import export_champion_bundle
 from src.registry.promote import configure_mlflow, log_forecaster_run, promote_if_better
 from src.serving.live_predict import build_commuter_advice, predict_live_corridors
-from src.serving.model_loader import load_champion_bundle
+from src.serving.model_loader import _infer_github_repo, load_champion_bundle
 from src.serving.serve_local import MLflowModelServer, invoke_serving_endpoint
 
 
@@ -228,3 +228,19 @@ def test_serving_modules_do_not_import_torch_or_chronos() -> None:
             elif isinstance(node, ast.ImportFrom) and node.module:
                 parts = set(node.module.split("."))
                 assert not (parts & forbidden), f"{path} imports from {node.module}"
+
+
+def test_infer_github_repo_handles_dotted_repo_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LATE_CJ_GITHUB_REPO", raising=False)
+    urls = [
+        "https://github.com/cristi-an-pop/late.cj.git",
+        "https://github.com/cristi-an-pop/late.cj",
+        "git@github.com:cristi-an-pop/late.cj.git",
+        "https://x-access-token:secret@github.com/cristi-an-pop/late.cj.git",
+    ]
+    for url in urls:
+        monkeypatch.setattr(
+            "src.serving.model_loader.subprocess.check_output",
+            lambda *_args, _url=url, **_kwargs: _url,
+        )
+        assert _infer_github_repo(Path(".")) == "cristi-an-pop/late.cj"

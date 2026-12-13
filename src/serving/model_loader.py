@@ -61,7 +61,7 @@ def _infer_github_repo(repo_root: Path) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
 
-    match = re.search(r"github\.com[:/](?P<owner>[^/]+)/(?P<name>[^/.]+)(?:\.git)?$", url)
+    match = re.search(r"github\.com[:/](?P<owner>[^/]+)/(?P<name>[^/]+?)(?:\.git)?/?$", url)
     if not match:
         return None
     return f"{match.group('owner')}/{match.group('name')}"
@@ -291,7 +291,11 @@ def load_champion_bundle(
 
     bundle_dir = _extract_model_artifacts_from_git(cache_dir=cache_dir, branch=artifacts_branch)
     if bundle_dir is None:
-        repo = github_repo or _infer_github_repo(Path.cwd())
+        repo = (
+            github_repo
+            or _infer_github_repo(Path.cwd())
+            or _infer_github_repo(Path(__file__).resolve().parents[2])
+        )
         if repo:
             bundle_dir = _download_model_artifacts_from_github(
                 cache_dir=cache_dir,
