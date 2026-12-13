@@ -20,33 +20,32 @@ from src.ingest.config import load_config
 
 
 def _make_weather_df(hours_utc: pd.DatetimeIndex, source: str = "real") -> pd.DataFrame:
-    rows = []
-    for h in hours_utc:
-        rows.append(
-            {
-                "hour_utc": h,
-                "temperature_2m": -2.0,
-                "relative_humidity_2m": 80.0,
-                "apparent_temperature": -5.0,
-                "precipitation": 0.0,
-                "rain": 0.0,
-                "snowfall": 0.0,
-                "weather_code": 1.0,
-                "cloud_cover": 50.0,
-                "wind_speed_10m": 3.0,
-                "fc_1h_temperature_2m": -1.5,
-                "fc_1h_precipitation": 0.0,
-                "fc_1h_precipitation_probability": 10.0,
-                "fc_1h_snowfall": 0.0,
-                "fc_1h_wind_speed_10m": 3.0,
-                "fc_1h_visibility": 10000.0,
-                "fc_1h_weather_code": 1.0,
-                "is_raining": False,
-                "is_snowing": False,
-                "is_freezing": True,
-                "source": source,
-            }
-        )
+    rows = [
+        {
+            "hour_utc": h,
+            "temperature_2m": -2.0,
+            "relative_humidity_2m": 80.0,
+            "apparent_temperature": -5.0,
+            "precipitation": 0.0,
+            "rain": 0.0,
+            "snowfall": 0.0,
+            "weather_code": 1.0,
+            "cloud_cover": 50.0,
+            "wind_speed_10m": 3.0,
+            "fc_1h_temperature_2m": -1.5,
+            "fc_1h_precipitation": 0.0,
+            "fc_1h_precipitation_probability": 10.0,
+            "fc_1h_snowfall": 0.0,
+            "fc_1h_wind_speed_10m": 3.0,
+            "fc_1h_visibility": 10000.0,
+            "fc_1h_weather_code": 1.0,
+            "is_raining": False,
+            "is_snowing": False,
+            "is_freezing": True,
+            "source": source,
+        }
+        for h in hours_utc
+    ]
     return pd.DataFrame(rows).loc[:, WEATHER_HOURLY_SCHEMA.names]
 
 
@@ -94,7 +93,6 @@ def test_mid_trip_arrival_guard_blocks_uncompleted_trip() -> None:
     assert out_0800.loc[0, "origin_delay_last_2h"] == -240.0
     assert out_0800.loc[0, "hist_corridor_hour_median"] == -240.0
 
-    # At 09:00 UTC, arrival_utc=08:30 <= 09:00 UTC, so the completed trip becomes visible.
     pairs_0900 = pd.DataFrame(
         [
             {
@@ -168,7 +166,6 @@ def test_future_mutation_invariance_on_inference_table() -> None:
         cutoff, 6, trips, weather, schedule, cfg, raw_forecasts_df=raw_fc
     )
 
-    # Mutate future trips (>= cutoff), future observed weather (>= cutoff), and add future forecast shard (> cutoff).
     trips_mut = trips.copy()
     trips_mut.loc[1, "t_actual_sec"] = 99999.0
     trips_mut.loc[1, "delay_sec"] = 97959.0
@@ -212,10 +209,8 @@ def test_origin_issued_weather_forecast_alignment_and_flags() -> None:
     target_h3 = pd.Timestamp("2026-12-08T10:00:00Z")
     hours = pd.date_range("2026-12-08T04:00:00Z", "2026-12-08T12:00:00Z", freq="1h", tz="UTC")
     weather = _make_weather_df(hours, source="real")
-    # Observed weather at target hour says raining, but forecast says dry.
     weather.loc[weather["hour_utc"] == target_h3, "is_raining"] = True
     weather.loc[weather["hour_utc"] == target_h3, "precipitation"] = 5.0
-    # Observed weather at origin - 1h says dry.
     weather.loc[weather["hour_utc"] == pd.Timestamp("2026-12-08T07:00:00Z"), "temperature_2m"] = -4.0
 
     raw_fc = pd.DataFrame(
@@ -255,7 +250,6 @@ def test_origin_issued_weather_forecast_alignment_and_flags() -> None:
     assert aligned.loc[0, "obs_temp_last_1h"] == -4.0
     assert aligned.loc[0, "obs_is_wet_last_1h"] == 0.0
 
-    # Real data with h > 1 and NO raw shard <= origin must NOT fall back to fc_1h_* (future leak).
     aligned_missing = align_weather_for_pairs(pairs, weather, raw_forecasts_df=raw_fc.iloc[1:])
     assert np.isnan(aligned_missing.loc[0, "fc_temperature_2m"])
     assert aligned_missing.loc[0, "fc_weather_missing"] == 1.0
@@ -264,13 +258,12 @@ def test_origin_issued_weather_forecast_alignment_and_flags() -> None:
 def test_calendar_and_burnin_filter_and_training_table() -> None:
     """Verify Cluj calendar features, exact rush-hour helper, and burn-in filter >= 2026-12-08."""
     cal = load_cluj_calendar()
-    # Dec 11 is Friday during Cluj Christmas Fair evening; Dec 1 is Romania National Day.
     df = pd.DataFrame(
         {
             "target_hour_utc": [
-                pd.Timestamp("2026-12-11T16:00:00Z"),  # 18:00 EET Fri
-                pd.Timestamp("2026-12-01T06:00:00Z"),  # 08:00 EET Tue holiday
-                pd.Timestamp("2026-12-26T10:00:00Z"),  # UBB winter break Sat holiday
+                pd.Timestamp("2026-12-11T16:00:00Z"),
+                pd.Timestamp("2026-12-01T06:00:00Z"),
+                pd.Timestamp("2026-12-26T10:00:00Z"),
             ]
         }
     )
@@ -288,7 +281,7 @@ def test_calendar_and_burnin_filter_and_training_table() -> None:
             [
                 pd.Timestamp("2026-12-08 07:29:00", tz="Europe/Bucharest"),
                 pd.Timestamp("2026-12-08 07:30:00", tz="Europe/Bucharest"),
-                pd.Timestamp("2026-12-12 08:00:00", tz="Europe/Bucharest"),  # Sat
+                pd.Timestamp("2026-12-12 08:00:00", tz="Europe/Bucharest"),
             ]
         )
     )

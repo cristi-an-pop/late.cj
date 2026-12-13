@@ -65,12 +65,10 @@ def test_pyfunc_signature_reload_monotonicity_and_broken_rows(tmp_path: Path) ->
     preds_loaded = loaded.predict(X_ex)
     pd.testing.assert_frame_equal(preds_direct, preds_loaded)
 
-    # Check monotonicity & positivity.
     vals = preds_loaded[QUANTILE_COLS].to_numpy()
     assert np.all(vals >= 60.0)
     assert np.all(np.diff(vals, axis=1) >= 0.0)
 
-    # Broken-row probe 1: missing weather + NaN lags + unseen hour (hour_local = 2) + unknown corridor.
     broken = X_ex.iloc[:3].copy().reset_index(drop=True)
     for col in broken.columns:
         if col.startswith(("fc_", "obs_", "origin_delay_", "target_delay_", "hist_")):
@@ -88,13 +86,11 @@ def test_pyfunc_signature_reload_monotonicity_and_broken_rows(tmp_path: Path) ->
     assert np.all(broken_preds.to_numpy() >= 60.0)
     assert np.all(np.diff(broken_preds.to_numpy(), axis=1) >= 0.0)
 
-    # Broken-row probe 2: missing columns & unparseable string should fail gracefully with ValueError/MlflowException.
     bad_str = X_ex.iloc[:1].copy()
     bad_str["t_gtfs_sec"] = "not_a_number"
     with pytest.raises((ValueError, MlflowException)):
         loaded.predict(bad_str)
 
-    # Verify enforce_quantile_monotonicity handles crossing & negative predictions.
     crossed = pd.DataFrame(
         [{"q10": 500.0, "q25": 20.0, "q50": 300.0, "q75": 250.0, "q80": 260.0, "q90": 240.0}]
     )
@@ -118,7 +114,6 @@ def test_promote_if_better_noise_gate_and_rollback(tmp_path: Path) -> None:
     res1 = promote_if_better(r1, metric="trip_pinball_p75", min_gain=5.0, name="gate-model", client=client)
     assert res1["promoted"] is True and res1["version"] == "1"
 
-    # Candidate with gain 3.0 <= min_gain 5.0 must be rejected as @challenger without moving @champion.
     r2 = log_forecaster_run(
         run_name="v2-noise", metrics={"trip_pinball_p75": 47.0}, params={"v": 2}, python_model=forecaster, input_example=X_ex
     )
@@ -127,7 +122,6 @@ def test_promote_if_better_noise_gate_and_rollback(tmp_path: Path) -> None:
     assert str(client.get_model_version_by_alias("gate-model", "champion").version) == "1"
     assert str(client.get_model_version_by_alias("gate-model", "challenger").version) == "2"
 
-    # Candidate with gain 8.0 > min_gain 5.0 must promote @champion to version 3.
     r3 = log_forecaster_run(
         run_name="v3-win", metrics={"trip_pinball_p75": 42.0}, params={"v": 3}, python_model=forecaster, input_example=X_ex
     )
@@ -135,7 +129,6 @@ def test_promote_if_better_noise_gate_and_rollback(tmp_path: Path) -> None:
     assert res3["promoted"] is True
     assert str(client.get_model_version_by_alias("gate-model", "champion").version) == "3"
 
-    # Rollback to version 1.
     client.set_registered_model_alias("gate-model", "champion", "1")
     assert str(client.get_model_version_by_alias("gate-model", "champion").version) == "1"
 

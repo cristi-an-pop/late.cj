@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
 import numpy as np
 import pandas as pd
 
@@ -26,7 +28,6 @@ def _generate_synthetic_weather(
     start_local: datetime,
     n_days: int,
     rng: np.random.Generator,
-    schedule: GTFSSchedule,
 ) -> pd.DataFrame:
     total_hours = n_days * 24
     rows: list[dict[str, Any]] = []
@@ -107,7 +108,7 @@ def generate_synthetic_dataset(
     start_local = datetime(start_day.year, start_day.month, start_day.day, 0, 0, tzinfo=schedule.tz)
     end_local = datetime(end_day.year, end_day.month, end_day.day, 23, 0, tzinfo=schedule.tz)
 
-    weather_df = _generate_synthetic_weather(start_local, n_days, rng, schedule)
+    weather_df = _generate_synthetic_weather(start_local, n_days, rng)
     weather_idx = weather_df.set_index("hour_utc")
 
     trips_b_rows: list[dict[str, Any]] = []

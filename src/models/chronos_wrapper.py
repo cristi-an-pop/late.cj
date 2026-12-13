@@ -9,6 +9,7 @@ import pandas as pd
 
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
+from src.constants import agency_timezone
 from src.data.gtfs_schedule import GTFSSchedule
 from src.eval.metrics import QUANTILE_COLS, QUANTILES, enforce_quantile_monotonicity
 from src.features.calendar import add_calendar_features, load_cluj_calendar
@@ -154,7 +155,7 @@ def _build_chronos_frames(
         return ctx_out, None, eligible_corridors
 
     cal = calendar_df if calendar_df is not None else load_cluj_calendar()
-    tz_name = str(cfg.get("agency", {}).get("timezone", "Europe/Bucharest"))
+    tz_name = agency_timezone(cfg)
 
     # Context covariates: observed weather known <= cutoff_utc - 1h + calendar/GTFS.
     ctx_df = add_calendar_features(ctx_df, ts_col="hour_utc", tz_name=tz_name, calendar_df=cal)
@@ -294,15 +295,16 @@ def make_chronos_forecast_fn(
             else {}
         )
 
+        zero_offsets = dict.fromkeys(QUANTILE_COLS, 0.0)
         for cid in schedule.corridors:
-            cid_off = offsets.get(cid, {col: 0.0 for col in QUANTILE_COLS})
+            cid_off = offsets.get(cid, zero_offsets)
             for h in range(1, horizon_hours + 1):
                 t_utc = cutoff_utc + pd.Timedelta(hours=h - 1)
                 if (cid, t_utc) in pred_map:
                     q_dict = {col: pred_map[(cid, t_utc)][col] + cid_off[col] for col in QUANTILE_COLS}
                 else:
                     gtfs = float(schedule.lookup_gtfs_duration(cid, t_utc.to_pydatetime()))
-                    q_dict = {col: gtfs for col in QUANTILE_COLS}
+                    q_dict = dict.fromkeys(QUANTILE_COLS, gtfs)
                 fallback_rows.append(
                     {
                         "corridor_id": cid,

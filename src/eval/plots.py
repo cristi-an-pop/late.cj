@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from src.constants import CORRIDOR_IDS, CORRIDOR_LABELS, agency_timezone
 from src.data.gtfs_schedule import GTFSSchedule
 from src.eval.metrics import QUANTILE_COLS, late_arrival_rate
 from src.features.build_features import (
@@ -18,14 +19,7 @@ from src.features.build_features import (
 from src.features.calendar import load_cluj_calendar
 from src.models.lgbm_quantile import QuantileLightGBMForecaster
 
-CORRIDOR_LABELS: dict[str, str] = {
-    "line_25": "Line 25 (Minerva → Iulius Mall)",
-    "line_35": "Line 35 (Recuperare → P-ța Gării)",
-    "line_24B": "Line 24B (Memo → VIVO)",
-    "tram_102": "Tram 102 (Parâng → Gară Vechi)",
-}
-
-CORRIDOR_ORDER: list[str] = ["line_25", "line_35", "line_24B", "tram_102"]
+CORRIDOR_ORDER: list[str] = CORRIDOR_IDS
 
 FAMILY_COLORS: dict[str, str] = {
     "gtfs_timetable": "#7f7f7f",
@@ -55,7 +49,7 @@ MODEL_LABELS: dict[str, str] = {
 
 
 def configure_plot_style() -> None:
-    """Apply clean Day 1 matplotlib styling across notebook plots."""
+    """Apply consistent matplotlib styling across notebook plots."""
     plt.rcParams.update(
         {
             "axes.spines.top": False,
@@ -147,25 +141,29 @@ def plot_corridor_profiles(trips_df: pd.DataFrame) -> plt.Figure:
 
 def compute_delay_acf(hourly_df: pd.DataFrame, max_lag: int = 24) -> pd.DataFrame:
     """Compute standardized hourly delay autocorrelation across lags 1..max_lag."""
-    obs = hourly_df[hourly_df["delay_sec_median"].notna()].copy()
+    obs = hourly_df[hourly_df["delay_sec_median"].notna()][
+        ["corridor_id", "hour_utc", "delay_sec_median"]
+    ].copy()
     obs["hour_utc"] = pd.to_datetime(obs["hour_utc"], utc=True)
 
-    # Standardize each corridor independently so scale differences do not dominate
+    # Standardize each corridor independently so scale differences do not dominate.
     obs["z_delay"] = obs.groupby("corridor_id")["delay_sec_median"].transform(
         lambda s: (s - s.mean()) / (s.std(ddof=0) if s.std(ddof=0) > 0 else 1.0)
     )
-    lookup = obs.set_index(["corridor_id", "hour_utc"])["z_delay"]
+    base = obs[["corridor_id", "hour_utc", "z_delay"]]
 
     rows: list[dict[str, float | int]] = []
     for lag in range(1, max_lag + 1):
-        xs, ys = [], []
-        for cid, h_utc, z_val in zip(obs["corridor_id"], obs["hour_utc"], obs["z_delay"], strict=True):
-            prev = (cid, h_utc - pd.Timedelta(hours=lag))
-            if prev in lookup.index:
-                xs.append(float(lookup.loc[prev]))
-                ys.append(float(z_val))
-        r = float(np.corrcoef(xs, ys)[0, 1]) if len(xs) >= 5 else float("nan")
-        rows.append({"lag_hours": lag, "n_pairs": len(xs), "delay_acf": r})
+        shifted = base.assign(hour_utc=base["hour_utc"] + pd.Timedelta(hours=lag)).rename(
+            columns={"z_delay": "z_prev"}
+        )
+        paired = base.merge(shifted, on=["corridor_id", "hour_utc"], how="inner")
+        r = (
+            float(np.corrcoef(paired["z_prev"], paired["z_delay"])[0, 1])
+            if len(paired) >= 5
+            else float("nan")
+        )
+        rows.append({"lag_hours": lag, "n_pairs": len(paired), "delay_acf": r})
     return pd.DataFrame(rows)
 
 
@@ -187,7 +185,6 @@ def plot_delay_autocorrelation(
     ax.bar(valid["lag_hours"], valid["delay_acf"], color=colors, width=0.72)
     ax.axhline(0.0, color="black", lw=0.8)
 
-    # Highlight key lags
     for lag in (1, 2, 3, 24):
         sub = valid[valid["lag_hours"] == lag]
         if not sub.empty:
@@ -292,12 +289,10 @@ def plot_quantile_fan_chart(
     """Plot 4: Out-of-sample rolling quantile fan chart on a held-out day vs. actual trips."""
     del hourly_df
     configure_plot_style()
-    tz_name = str(cfg.get("agency", {}).get("timezone", "Europe/Bucharest"))
-    tz = ZoneInfo(tz_name)
+    tz = ZoneInfo(agency_timezone(cfg))
     cal = load_cluj_calendar()
     target_date = eval_date or str(trips_df["departure_date_local"].max())
 
-    # Non-overlapping 6h cutoffs on target_date
     y, m, d = (int(p) for p in target_date.split("-"))
     pred_parts: list[pd.DataFrame] = []
     for hr in (4, 10, 16):
@@ -536,8 +531,7 @@ def commuter_example_table(
     date_local: str | None = None,
 ) -> tuple[pd.DataFrame, str]:
     """Compute a concrete commuter leave-time recommendation from the @champion pyfunc model."""
-    tz_name = str(cfg.get("agency", {}).get("timezone", "Europe/Bucharest"))
-    tz = ZoneInfo(tz_name)
+    tz = ZoneInfo(agency_timezone(cfg))
     target_date = date_local or str(trips_df["departure_date_local"].max())
     y, m, d = (int(p) for p in target_date.split("-"))
     arr_h, arr_m = (int(p) for p in arrive_by_local.split(":"))

@@ -2,12 +2,19 @@ from __future__ import annotations
 
 import os
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+
+def ensure_utc_timestamp(ts: pd.Timestamp | datetime | str) -> pd.Timestamp:
+    """Normalize a timestamp-like value to a timezone-aware UTC pandas Timestamp."""
+    parsed = pd.Timestamp(ts)
+    return parsed.tz_localize("UTC") if parsed.tzinfo is None else parsed.tz_convert("UTC")
 
 
 def write_bytes_atomic(data: bytes, out_path: Path) -> Path:

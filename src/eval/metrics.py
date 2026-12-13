@@ -89,35 +89,35 @@ def enforce_quantile_monotonicity(
     return out
 
 
+def _corridor_median_mae(df: pd.DataFrame, value_col: str) -> float | None:
+    valid = df[df[value_col].notna()]
+    if valid.empty:
+        return None
+    meds = valid.groupby("corridor_id")[value_col].transform("median")
+    val = float(np.mean(np.abs(valid[value_col] - meds)))
+    return val if val > 0.0 else None
+
+
 def compute_mase_scale(hist_hourly: pd.DataFrame, hist_trips: pd.DataFrame | None = None) -> float:
     """Compute causal MASE denominator from 24h seasonal-naive MAE on training history."""
     if not hist_hourly.empty:
-        obs = hist_hourly[hist_hourly["t_actual_sec_median"].notna()].copy()
+        obs = hist_hourly[hist_hourly["t_actual_sec_median"].notna()][
+            ["corridor_id", "hour_utc", "t_actual_sec_median"]
+        ].copy()
         if not obs.empty:
             obs["hour_utc"] = pd.to_datetime(obs["hour_utc"], utc=True)
-            obs = obs.sort_values(["corridor_id", "hour_utc"])
-            lookup = obs.set_index(["corridor_id", "hour_utc"])["t_actual_sec_median"]
-            diffs = []
-            for cid, h_utc, val in zip(obs["corridor_id"], obs["hour_utc"], obs["t_actual_sec_median"], strict=True):
-                prev_h = h_utc - pd.Timedelta(hours=24)
-                if (cid, prev_h) in lookup.index:
-                    diffs.append(abs(float(val) - float(lookup.loc[(cid, prev_h)])))
-            if diffs:
-                return float(np.mean(diffs))
+            prev = obs.assign(hour_utc=obs["hour_utc"] + pd.Timedelta(hours=24)).rename(
+                columns={"t_actual_sec_median": "prev_val"}
+            )
+            paired = obs.merge(prev, on=["corridor_id", "hour_utc"], how="inner")
+            if not paired.empty:
+                return float(np.mean(np.abs(paired["t_actual_sec_median"] - paired["prev_val"])))
 
     # Fallback when history spans < 24h: in-sample corridor-median MAE.
-    if hist_trips is not None and not hist_trips.empty:
-        meds = hist_trips.groupby("corridor_id")["t_actual_sec"].transform("median")
-        val = float(np.mean(np.abs(hist_trips["t_actual_sec"] - meds)))
-        if val > 0.0:
-            return val
-    if not hist_hourly.empty:
-        obs = hist_hourly[hist_hourly["t_actual_sec_median"].notna()]
-        if not obs.empty:
-            meds = obs.groupby("corridor_id")["t_actual_sec_median"].transform("median")
-            val = float(np.mean(np.abs(obs["t_actual_sec_median"] - meds)))
-            if val > 0.0:
-                return val
+    if hist_trips is not None and not hist_trips.empty and (val := _corridor_median_mae(hist_trips, "t_actual_sec")) is not None:
+        return val
+    if not hist_hourly.empty and (val := _corridor_median_mae(hist_hourly, "t_actual_sec_median")) is not None:
+        return val
     return float("nan")
 
 

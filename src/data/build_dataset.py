@@ -8,6 +8,7 @@ import tarfile
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
@@ -86,12 +87,11 @@ def load_vehicle_pings(
     df = pd.concat(frames, ignore_index=True)
     df["timestamp_utc"] = pd.to_datetime(df["timestamp_utc"], utc=True)
     df["poll_utc"] = pd.to_datetime(df["poll_utc"], utc=True)
-    df = (
+    return (
         df.sort_values(["timestamp_utc", "poll_utc", "vehicle_id"])
         .drop_duplicates(subset=["vehicle_id", "timestamp_utc"], keep="first")
         .reset_index(drop=True)
     )
-    return df
 
 
 def load_weather_hourly(
@@ -114,62 +114,63 @@ def load_weather_hourly(
         .reset_index(drop=True)
     )
 
+    fc_rename = {
+        "temperature_2m": "fc_1h_temperature_2m",
+        "precipitation": "fc_1h_precipitation",
+        "precipitation_probability": "fc_1h_precipitation_probability",
+        "snowfall": "fc_1h_snowfall",
+        "wind_speed_10m": "fc_1h_wind_speed_10m",
+        "visibility": "fc_1h_visibility",
+        "weather_code": "fc_1h_weather_code",
+    }
     fc_frames = _read_parquet_source("raw/weather/forecast_24h", input_dir=input_dir, git_ref=git_ref)
-    fc_map: dict[pd.Timestamp, pd.Series] = {}
     if fc_frames:
         fc_df = pd.concat(fc_frames, ignore_index=True)
-        fc_df["target_time_utc"] = pd.to_datetime(fc_df["target_time_utc"], utc=True).dt.floor("h")
+        fc_df["hour_utc"] = pd.to_datetime(fc_df["target_time_utc"], utc=True).dt.floor("h")
         fc_df["forecast_issued_at_utc"] = pd.to_datetime(fc_df["forecast_issued_at_utc"], utc=True)
-        # Prefer horizon_hours == 1 (true 1h-ahead forecast), fallback to smallest non-negative horizon.
-        fc_df["horizon_pref"] = fc_df["horizon_hours"].apply(lambda h: 0 if h == 1 else int(abs(h)) + 1)
+        # Prefer true 1h-ahead forecasts, falling back to smallest non-negative horizon.
+        horizons = fc_df["horizon_hours"].to_numpy(dtype=np.float64)
+        fc_df["horizon_pref"] = np.where(horizons == 1, 0, np.abs(horizons) + 1)
         fc_df = (
-            fc_df.sort_values(["target_time_utc", "horizon_pref", "forecast_issued_at_utc"])
-            .drop_duplicates(subset=["target_time_utc"], keep="first")
+            fc_df.sort_values(["hour_utc", "horizon_pref", "forecast_issued_at_utc"])
+            .drop_duplicates(subset=["hour_utc"], keep="first")
         )
-        fc_map = {pd.Timestamp(r["target_time_utc"]): r for _, r in fc_df.iterrows()}
+        for src_col in fc_rename:
+            if src_col not in fc_df.columns:
+                fc_df[src_col] = np.nan
+        fc_small = fc_df[["hour_utc", *fc_rename.keys()]].rename(columns=fc_rename)
+        merged = cur_df.merge(fc_small, on="hour_utc", how="left")
+    else:
+        merged = cur_df.copy()
+        for dst_col in fc_rename.values():
+            merged[dst_col] = np.nan
 
-    rows: list[dict[str, Any]] = []
-    for _, cur in cur_df.iterrows():
-        h_utc = pd.Timestamp(cur["hour_utc"])
-        fc = fc_map.get(h_utc)
+    obs_cols = [
+        "temperature_2m",
+        "relative_humidity_2m",
+        "apparent_temperature",
+        "precipitation",
+        "rain",
+        "snowfall",
+        "weather_code",
+        "cloud_cover",
+        "wind_speed_10m",
+    ]
+    for col in obs_cols:
+        if col not in merged.columns:
+            merged[col] = np.nan
 
-        precip = cur.get("precipitation")
-        rain = cur.get("rain")
-        snow = cur.get("snowfall")
-        temp = cur.get("temperature_2m")
-        is_snowing = bool(pd.notna(snow) and snow > 0)
+    snow = pd.to_numeric(merged["snowfall"], errors="coerce")
+    rain = pd.to_numeric(merged["rain"], errors="coerce")
+    precip = pd.to_numeric(merged["precipitation"], errors="coerce")
+    temp = pd.to_numeric(merged["temperature_2m"], errors="coerce")
 
-        rows.append(
-            {
-                "hour_utc": h_utc,
-                "temperature_2m": temp,
-                "relative_humidity_2m": cur.get("relative_humidity_2m"),
-                "apparent_temperature": cur.get("apparent_temperature"),
-                "precipitation": precip,
-                "rain": rain,
-                "snowfall": snow,
-                "weather_code": cur.get("weather_code"),
-                "cloud_cover": cur.get("cloud_cover"),
-                "wind_speed_10m": cur.get("wind_speed_10m"),
-                "fc_1h_temperature_2m": fc.get("temperature_2m") if fc is not None else None,
-                "fc_1h_precipitation": fc.get("precipitation") if fc is not None else None,
-                "fc_1h_precipitation_probability": (
-                    fc.get("precipitation_probability") if fc is not None else None
-                ),
-                "fc_1h_snowfall": fc.get("snowfall") if fc is not None else None,
-                "fc_1h_wind_speed_10m": fc.get("wind_speed_10m") if fc is not None else None,
-                "fc_1h_visibility": fc.get("visibility") if fc is not None else None,
-                "fc_1h_weather_code": fc.get("weather_code") if fc is not None else None,
-                "is_raining": bool(
-                    (pd.notna(rain) and rain > 0) or (pd.notna(precip) and precip > 0 and not is_snowing)
-                ),
-                "is_snowing": is_snowing,
-                "is_freezing": bool(pd.notna(temp) and temp <= 0.0),
-                "source": "real",
-            }
-        )
-
-    return pd.DataFrame(rows).loc[:, WEATHER_HOURLY_SCHEMA.names]
+    is_snowing = snow.notna() & (snow > 0)
+    merged["is_snowing"] = is_snowing.astype(bool)
+    merged["is_raining"] = ((rain.notna() & (rain > 0)) | (precip.notna() & (precip > 0) & ~is_snowing)).astype(bool)
+    merged["is_freezing"] = (temp.notna() & (temp <= 0.0)).astype(bool)
+    merged["source"] = "real"
+    return merged.loc[:, WEATHER_HOURLY_SCHEMA.names].reset_index(drop=True)
 
 
 def build_dataset(

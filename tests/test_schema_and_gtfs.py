@@ -44,13 +44,11 @@ def _make_nonconstant_schedule() -> GTFSSchedule:
 def test_gtfs_schedule_service_ids_nearest_lookup_and_counts():
     sched = _make_nonconstant_schedule()
 
-    # Weekday -> Saturday -> Sunday mapping
     assert sched.service_id_for_local_date(datetime(2026, 12, 7, 8, 0, tzinfo=EET)) == "LV"
     assert sched.service_id_for_local_date(datetime(2026, 12, 11, 8, 0, tzinfo=EET)) == "LV"
     assert sched.service_id_for_local_date(datetime(2026, 12, 12, 8, 0, tzinfo=EET)) == "S"
     assert sched.service_id_for_local_date(datetime(2026, 12, 13, 8, 0, tzinfo=EET)) == "D"
 
-    # Nearest departure lookup on non-constant weekday schedule (t8b is 08:30 -> midpoint to 12:00 is 10:15)
     assert sched.lookup_gtfs_duration("toy", datetime(2026, 12, 7, 7, 29, tzinfo=EET).astimezone(UTC)) == 1000.0
     assert sched.lookup_gtfs_duration("toy", datetime(2026, 12, 7, 7, 31, tzinfo=EET).astimezone(UTC)) == 1800.0
     assert sched.lookup_gtfs_duration("toy", datetime(2026, 12, 7, 10, 5, tzinfo=EET).astimezone(UTC)) == 1800.0
@@ -58,22 +56,19 @@ def test_gtfs_schedule_service_ids_nearest_lookup_and_counts():
     assert sched.lookup_gtfs_duration("toy", datetime(2026, 12, 12, 9, 0, tzinfo=EET).astimezone(UTC)) == 900.0
     assert sched.lookup_gtfs_duration("toy", datetime(2026, 12, 13, 10, 0, tzinfo=EET).astimezone(UTC)) == 800.0
 
-    # Half-open [start, end) count and multi-day Fri -> Sat switch
     assert sched.scheduled_trips_in_local_hour("toy", "LV", 8) == 2
     assert sched.scheduled_trips_in_local_hour("toy", "LV", 2) == 0
 
     fri_start = datetime(2026, 12, 11, 8, 0, tzinfo=EET).astimezone(UTC)
     fri_end_excl = datetime(2026, 12, 11, 8, 30, tzinfo=EET).astimezone(UTC)
-    assert sched.scheduled_trip_count("toy", fri_start, fri_end_excl) == 1  # only 08:00, not 08:30
+    assert sched.scheduled_trip_count("toy", fri_start, fri_end_excl) == 1
 
     sat_end = datetime(2026, 12, 12, 10, 0, tzinfo=EET).astimezone(UTC)
-    # Fri 08:00, 08:30, 12:00 (3) + Sat 09:00 (1) = 4
     assert sched.scheduled_trip_count("toy", fri_start, sat_end) == 4
 
 
 def test_aggregate_trips_to_hourly_exact_stats_and_nan_empty_hours():
     geom, _ = make_straight_corridor_schedule(corridor_id="toy", t_gtfs_sec=1000.0)
-    # 4 scheduled LV trips in local hour 08:00 (06:00Z), 0 scheduled in local hour 02:00
     sched_trips = pd.DataFrame(
         [
             {"corridor_id": "toy", "service_id": "LV", "trip_id": f"t{i}", "dep_sec_of_day": 8 * 3600 + i * 600, "arr_sec_of_day": 8 * 3600 + i * 600 + 1000, "t_gtfs_sec": 1000.0, "dep_hour": 8}
@@ -85,8 +80,6 @@ def test_aggregate_trips_to_hourly_exact_stats_and_nan_empty_hours():
     )
     sched = GTFSSchedule(corridors={"toy": geom}, trips_df=sched_trips)
 
-    # Three observed trips in 08:00 EET (06:00Z): [600, 900, 1500], 1 null trip_id
-    # Hand math: median=900, mean=1000, p75=(900 + 0.5*(1500-900))=1200, delay_med=-100, cov=3/4=0.75
     dep_base = datetime(2026, 12, 7, 8, 5, tzinfo=EET).astimezone(UTC)
     trips_df = pd.DataFrame(
         [
@@ -100,7 +93,7 @@ def test_aggregate_trips_to_hourly_exact_stats_and_nan_empty_hours():
     end_utc = datetime(2026, 12, 7, 9, 0, tzinfo=EET).astimezone(UTC)
     hourly = aggregate_trips_to_hourly(trips_df, sched, rule="B", source="test", start_utc=start_utc, end_utc=end_utc)
 
-    assert len(hourly) == 8  # hours 02..09 inclusive
+    assert len(hourly) == 8
 
     row_08 = hourly[hourly["hour_local"] == 8].iloc[0]
     assert row_08["trip_count"] == 3
@@ -112,14 +105,12 @@ def test_aggregate_trips_to_hourly_exact_stats_and_nan_empty_hours():
     assert row_08["t_actual_sec_p75"] == pytest.approx(1200.0)
     assert row_08["delay_sec_median"] == pytest.approx(-100.0)
 
-    # Empty service hour (09:00): scheduled=1, trip_count=0 -> coverage=0.0, stats must be NaN
     row_09 = hourly[hourly["hour_local"] == 9].iloc[0]
     assert row_09["trip_count"] == 0
     assert row_09["coverage_rate"] == pytest.approx(0.0)
     assert pd.isna(row_09["t_actual_sec_median"])
     assert pd.isna(row_09["delay_sec_median"])
 
-    # Overnight hour (02:00): scheduled=0 -> coverage_rate must be NaN
     row_02 = hourly[hourly["hour_local"] == 2].iloc[0]
     assert row_02["scheduled_trips_in_hour"] == 0
     assert pd.isna(row_02["coverage_rate"])
@@ -151,7 +142,6 @@ def test_load_weather_hourly_prefers_1h_forecast_without_leakage(tmp_path: Path)
     )
     pq.write_table(cur_tbl, cur_dir / "hour=08.parquet")
 
-    # Provide BOTH horizon_hours=0 (wrong contemporaneous value 99.0) and horizon_hours=1 (true 1h-ahead -1.5)
     fc_tbl = pa.Table.from_pylist(
         [
             {
@@ -204,12 +194,10 @@ def test_generate_synthetic_dataset_determinism_and_regime_realism(cluj_schedule
     assert set(tb.columns) == set(TRIPS_SCHEMA.names)
     assert set(syn1["hourly_B"].columns) == set(HOURLY_SERIES_SCHEMA.names)
 
-    # Weekday AM/PM rush delay exceeds weekend delay
     rush = tb[(tb["service_id"] == "LV") & (tb["hour_local"].isin([8, 17]))]["delay_sec"]
     wknd = tb[tb["service_id"].isin(["S", "D"])]["delay_sec"]
     assert rush.mean() > wknd.mean()
 
-    # Control line tram_102 has tighter relative delay spread than congested line_24B
     rel_102 = (tb[tb["corridor_id"] == "tram_102"]["delay_sec"] / tb[tb["corridor_id"] == "tram_102"]["t_gtfs_sec"]).std()
     rel_24b = (tb[tb["corridor_id"] == "line_24B"]["delay_sec"] / tb[tb["corridor_id"] == "line_24B"]["t_gtfs_sec"]).std()
     assert float(rel_102) < float(rel_24b)

@@ -100,7 +100,6 @@ def test_filter_normalize_and_deduplicate_vehicles(tmp_path: Path):
     poll2 = datetime(2026, 12, 6, 15, 34, 30, tzinfo=UTC)
 
     raw_batch = [
-        # Stale 2024 ping -> dropped
         {
             "id": 1,
             "label": "101",
@@ -112,7 +111,6 @@ def test_filter_normalize_and_deduplicate_vehicles(tmp_path: Path):
             "trip_id": None,
             "vehicle_type": 11,
         },
-        # Fresh active ping with null trip_id -> kept
         {
             "id": 15,
             "label": "841",
@@ -124,7 +122,6 @@ def test_filter_normalize_and_deduplicate_vehicles(tmp_path: Path):
             "trip_id": None,
             "vehicle_type": 3,
         },
-        # Fresh ping with null route_id -> still archived
         {
             "id": 22,
             "label": "900",
@@ -142,7 +139,6 @@ def test_filter_normalize_and_deduplicate_vehicles(tmp_path: Path):
     assert dropped1 == 1
     assert len(fresh1) == 2
 
-    # Repeat vehicle 15 with identical timestamp in poll2 -> deduplicated
     fresh2, dropped2 = filter_and_normalize_vehicles([raw_batch[1]], poll_utc=poll2, max_age_sec=600)
     assert dropped2 == 0
     deduped = deduplicate_vehicle_rows(fresh1 + fresh2)
@@ -163,7 +159,6 @@ def test_filter_normalize_and_deduplicate_vehicles(tmp_path: Path):
 def test_fetch_vehicles_once_http_contracts():
     session = MagicMock(spec=requests.Session)
 
-    # 200 OK with list payload & ETag
     r200 = MagicMock()
     r200.status_code = 200
     r200.headers = {"ETag": 'W/"abc"'}
@@ -175,7 +170,6 @@ def test_fetch_vehicles_once_http_contracts():
     assert res200.data == [{"id": 1}]
     assert res200.error is None
 
-    # 304 Not Modified preserves ETag and sends If-None-Match
     r304 = MagicMock()
     r304.status_code = 304
     r304.headers = {}
@@ -187,7 +181,6 @@ def test_fetch_vehicles_once_http_contracts():
     assert res304.etag == 'W/"abc"'
     assert session.get.call_args.kwargs["headers"]["If-None-Match"] == 'W/"abc"'
 
-    # 429 with numeric Retry-After and without Retry-After
     r429 = MagicMock()
     r429.status_code = 429
     r429.headers = {"Retry-After": "90"}
@@ -203,7 +196,6 @@ def test_fetch_vehicles_once_http_contracts():
     session.get.return_value = r429_none
     assert fetch_vehicles_once(session, "https://api.tranzy.ai/v1/opendata", "secret", 2).retry_after_sec is None
 
-    # 500 server error, invalid JSON, and network failure
     r500 = MagicMock()
     r500.status_code = 500
     session.get.return_value = r500
@@ -233,7 +225,6 @@ def test_collect_weather_mocked_and_idempotent(tmp_path: Path, monkeypatch: pyte
 
     monkeypatch.setattr("src.ingest.weather.datetime", _FakeDatetime)
 
-    # Build 30 hourly timestamps starting 2026-12-07T07:00 (so 24 fall in [08:00..07:00+1d])
     times = [
         f"2026-12-07T{h:02d}:00" if h < 24 else f"2026-12-08T{h - 24:02d}:00"
         for h in range(7, 37)
@@ -259,12 +250,10 @@ def test_collect_weather_mocked_and_idempotent(tmp_path: Path, monkeypatch: pyte
     assert list(fc_tbl["horizon_hours"]) == list(range(24))
     assert fc_tbl["target_time_utc"].iloc[0] == pd.Timestamp("2026-12-07T08:00:00Z")
 
-    # Second call in same hour skips without calling HTTP
     out2 = collect_weather(tmp_path, cfg, force=False)
     assert out2["status"] == "skipped_existing"
     assert get_mock.call_count == 1
 
-    # force=True overwrites cleanly
     out3 = collect_weather(tmp_path, cfg, force=True)
     assert out3["status"] == "written"
     assert get_mock.call_count == 2
@@ -292,11 +281,9 @@ def test_snapshot_gtfs_validation_and_skip(tmp_path: Path, monkeypatch: pytest.M
     meta = json.loads((Path(res1["zip_path"]).parent / "metadata.json").read_text())
     assert meta["files"] == ["stop_times.txt", "stops.txt"]
 
-    # Idempotent skip
     assert snapshot_gtfs(tmp_path, cfg)["status"] == "skipped_existing"
     assert get_mock.call_count == 1
 
-    # Corrupt zip and missing required file reject without writing
     bad_dir = tmp_path / "bad"
     monkeypatch.setattr(
         "src.ingest.gtfs.requests.get",

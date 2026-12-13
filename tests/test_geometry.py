@@ -29,7 +29,6 @@ def test_latlon_xy_roundtrip():
 
 
 def test_polyline_cumulative_length_exact_and_validation():
-    # 3-4-5 right-angle bend + horizontal segment: (0,0) -> (3,4) [len 5] -> (15,4) [len 12]
     poly = np.array([[0.0, 0.0], [3.0, 4.0], [15.0, 4.0]], dtype=np.float64)
     np.testing.assert_allclose(polyline_cumulative_length(poly), [0.0, 5.0, 17.0])
 
@@ -38,17 +37,16 @@ def test_polyline_cumulative_length_exact_and_validation():
 
 
 def test_project_points_onto_polyline_exact_l_shape():
-    # L-shape: (0,0) -> (30,0) -> (30,40), total length = 70m
     poly = np.array([[0.0, 0.0], [30.0, 0.0], [30.0, 40.0]], dtype=np.float64)
     pts = np.array(
         [
-            [15.0, 0.0],    # midpoint on leg 1 -> s=15, d=0
-            [15.0, 7.0],    # 7m north of leg 1 -> s=15, d=7
-            [30.0, 20.0],   # midpoint on leg 2 -> s=50, d=0
-            [24.0, 20.0],   # 6m west of leg 2 -> s=50, d=6
-            [-10.0, 0.0],   # before start -> clamped to s=0, d=10
-            [30.0, 55.0],   # past end -> clamped to s=70, d=15
-            [33.0, -4.0],   # 3-4-5 corner outside (30,0) -> s=30, d=5
+            [15.0, 0.0],
+            [15.0, 7.0],
+            [30.0, 20.0],
+            [24.0, 20.0],
+            [-10.0, 0.0],
+            [30.0, 55.0],
+            [33.0, -4.0],
         ],
         dtype=np.float64,
     )
@@ -56,7 +54,6 @@ def test_project_points_onto_polyline_exact_l_shape():
     np.testing.assert_allclose(s_m, [15.0, 15.0, 50.0, 50.0, 0.0, 70.0, 30.0], atol=1e-9)
     np.testing.assert_allclose(d_m, [0.0, 7.0, 0.0, 6.0, 10.0, 15.0, 5.0], atol=1e-9)
 
-    # Chunk invariance & empty handling
     s_chunked, d_chunked = project_points_onto_polyline(pts, poly, chunk_size=2)
     np.testing.assert_allclose(s_chunked, s_m)
     np.testing.assert_allclose(d_chunked, d_m)
@@ -66,22 +63,18 @@ def test_project_points_onto_polyline_exact_l_shape():
 
 
 def test_segment_closest_approach_exact():
-    # Segment (0,0) -> (100,0)
     t, d = segment_closest_approach((0.0, 0.0), (100.0, 0.0), (25.0, 10.0))
     assert t == pytest.approx(0.25)
     assert d == pytest.approx(10.0)
 
-    # Before start -> t=0, 3-4-5 dist=5
     t0, d0 = segment_closest_approach((0.0, 0.0), (100.0, 0.0), (-3.0, 4.0))
     assert t0 == pytest.approx(0.0)
     assert d0 == pytest.approx(5.0)
 
-    # Past end -> t=1, dist=13
     t1, d1 = segment_closest_approach((0.0, 0.0), (100.0, 0.0), (105.0, -12.0))
     assert t1 == pytest.approx(1.0)
     assert d1 == pytest.approx(13.0)
 
-    # Degenerate zero-length segment
     td, dd = segment_closest_approach((10.0, 10.0), (10.0, 10.0), (13.0, 14.0))
     assert td == pytest.approx(0.0)
     assert dd == pytest.approx(5.0)

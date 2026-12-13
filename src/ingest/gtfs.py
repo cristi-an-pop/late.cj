@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import hashlib
 import io
 import json
@@ -6,7 +7,9 @@ import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
 import requests
+
 from src.ingest.config import to_agency_local_time
 from src.io_utils import write_bytes_atomic
 

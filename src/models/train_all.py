@@ -250,7 +250,7 @@ def _load_source_frames(
 
 def _format_benchmark_markdown(summary: dict[str, Any]) -> str:
     lines: list[str] = [
-        f"# Benchmark Results — `late.cj` Phase 2 ({summary['source']} · Rule {summary['primary_rule']})",
+        f"# Benchmark Results — `late.cj` ({summary['source']} · Rule {summary['primary_rule']})",
         "",
         f"- **Cutoffs (H={summary['horizon_hours']}h):** {len(summary['cutoffs'])} "
         f"({summary['cutoffs'][0]} -> {summary['cutoffs'][-1]})"
@@ -344,160 +344,107 @@ def _format_benchmark_markdown(summary: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def run_benchmark(
-    source: str = "real",
-    rule: str = "both",
-    horizon_hours: int = 6,
-    skip_chronos: bool = False,
-    data_dir: Path = Path("data/processed"),
-    cfg_path: Path = DEFAULT_CONFIG_PATH,
-    git_ref: str = "origin/data-snapshots",
-    tracking_uri: str | None = None,
-    experiment_name: str = DEFAULT_EXPERIMENT_NAME,
-    model_name: str = DEFAULT_MODEL_NAME,
-    reports_dir: Path = Path("reports"),
-    register_model: bool = True,
-    max_eval_days: int = 7,
+def _run_horizon_24h_check(
+    suite: list[tuple[str, str, dict[str, Any], Any]],
+    trips_df: pd.DataFrame,
+    hourly_df: pd.DataFrame,
+    max_eval_days: int,
+) -> dict[str, Any] | None:
+    cutoffs_24 = generate_rolling_cutoffs(hourly_df, horizon_hours=24, max_eval_days=max_eval_days)
+    if not cutoffs_24:
+        return None
+    sub_names = {"gtfs_timetable", "historical_quantiles", "lgbm_trip_residual", "chronos_cross_learning"}
+    h24_models: dict[str, Any] = {}
+    for name, _family, _params, fn in suite:
+        if name in sub_names:
+            res24 = rolling_test(fn, trips_df, hourly_df, cutoffs_24, horizon_hours=24)
+            h24_models[name] = {
+                "trip_overall": res24["trip_overall"],
+                "hourly_overall": res24["hourly_overall"],
+                "trip_by_horizon": _df_to_records(res24["trip_by_horizon"]),
+                "hourly_by_horizon": _df_to_records(res24["hourly_by_horizon"]),
+            }
+    return {"cutoffs": [c.isoformat() for c in cutoffs_24], "models": h24_models}
+
+
+def _run_rule_sensitivity(
+    source: str,
+    data_dir: Path,
+    cfg_path: Path,
+    git_ref: str,
+    schedule: GTFSSchedule,
+    cfg: dict[str, Any],
+    calendar_df: pd.DataFrame,
+    cutoffs: list[pd.Timestamp],
+    horizon_hours: int,
+    skip_chronos: bool,
+    models_out: dict[str, Any],
+    lgbm_b_preds: pd.DataFrame | None,
 ) -> dict[str, Any]:
-    """Run the full Phase 2 rolling benchmark, ablations, MLflow logging, and Champion gate."""
-    cfg = load_config(cfg_path)
-    schedule = load_gtfs_schedule(cfg, git_ref=git_ref)
-    calendar_df = load_cluj_calendar()
-
-    primary_rule = "B" if rule.lower() in ("b", "both") else "A"
-    trips_df, hourly_df, weather_df, raw_fc_df = _load_source_frames(
-        source=source, rule=primary_rule, data_dir=data_dir, cfg_path=cfg_path, git_ref=git_ref
+    trips_a, hourly_a, weather_a, raw_fc_a = _load_source_frames(
+        source=source, rule="A", data_dir=data_dir, cfg_path=cfg_path, git_ref=git_ref
     )
-
-    cutoffs = generate_rolling_cutoffs(
-        hourly_df, horizon_hours=horizon_hours, max_eval_days=max_eval_days
-    )
-    if not cutoffs:
-        raise RuntimeError(f"No valid rolling cutoffs found for source={source!r}, rule={primary_rule!r}")
-
-    configure_mlflow(tracking_uri=tracking_uri, experiment_name=experiment_name)
-
-    suite = _build_model_suite(
-        weather_df=weather_df,
+    sens_suite = _build_model_suite(
+        weather_df=weather_a,
         schedule=schedule,
         cfg=cfg,
-        raw_forecasts_df=raw_fc_df,
+        raw_forecasts_df=raw_fc_a,
         calendar_df=calendar_df,
         skip_chronos=skip_chronos,
     )
+    sens_names = {"gtfs_timetable", "lgbm_trip_residual"}
+    if not skip_chronos and CHRONOS_AVAILABLE:
+        sens_names.add("chronos_cross_learning")
 
-    models_out: dict[str, Any] = {}
-    run_ids: dict[str, str] = {}
-    cached_hourly_preds: dict[str, pd.DataFrame] = {}
-    common_tags = {
-        "data_source": source,
-        "labelling_rule": primary_rule,
-        "clean_start_date": CLEAN_REAL_START_DATE if source == "real" else "synthetic_all",
-        "n_cutoffs": len(cutoffs),
-        "horizon_hours": horizon_hours,
-    }
-
-    for name, family, params, fn in suite:
-        res = rolling_test(fn, trips_df, hourly_df, cutoffs, horizon_hours=horizon_hours)
-        if name == "lgbm_trip_residual":
-            cached_hourly_preds[name] = res["predictions_hourly"]
-        pref_metrics = _prefixed_metrics(res)
-        run_id = log_forecaster_run(
-            run_name=f"{name}_{source}_rule{primary_rule}_h{horizon_hours}",
-            metrics=pref_metrics,
-            params={**params, "source": source, "rule": primary_rule, "horizon_hours": horizon_hours},
-            tags={**common_tags, "model_family": family, "model_name": name},
-        )
-        run_ids[name] = run_id
-        models_out[name] = {
-            "run_id": run_id,
-            "trip_overall": res["trip_overall"],
-            "hourly_overall": res["hourly_overall"],
-            "trip_per_cutoff": _df_to_records(res["trip_per_cutoff"]),
-            "hourly_per_cutoff": _df_to_records(res["hourly_per_cutoff"]),
-            "trip_by_horizon": _df_to_records(res["trip_by_horizon"]),
-            "trip_by_corridor": _df_to_records(res["trip_by_corridor"]),
-            "hourly_by_horizon": _df_to_records(res["hourly_by_horizon"]),
-        }
-
-    # Secondary H=24h check when >= 2 days yield 24h cutoffs.
-    horizon_24h_summary: dict[str, Any] | None = None
-    if horizon_hours == 6:
-        cutoffs_24 = generate_rolling_cutoffs(
-            hourly_df, horizon_hours=24, max_eval_days=max_eval_days
-        )
-        if cutoffs_24:
-            sub_names = {"gtfs_timetable", "historical_quantiles", "lgbm_trip_residual", "chronos_cross_learning"}
-            h24_models: dict[str, Any] = {}
-            for name, _family, _params, fn in suite:
-                if name in sub_names:
-                    res24 = rolling_test(fn, trips_df, hourly_df, cutoffs_24, horizon_hours=24)
-                    h24_models[name] = {
-                        "trip_overall": res24["trip_overall"],
-                        "hourly_overall": res24["hourly_overall"],
-                        "trip_by_horizon": _df_to_records(res24["trip_by_horizon"]),
-                        "hourly_by_horizon": _df_to_records(res24["hourly_by_horizon"]),
-                    }
-            horizon_24h_summary = {
-                "cutoffs": [c.isoformat() for c in cutoffs_24],
-                "models": h24_models,
+    sens_models: dict[str, Any] = {}
+    lgbm_a_preds = None
+    for name, _family, _params, fn in sens_suite:
+        if name in sens_names:
+            res_a = rolling_test(fn, trips_a, hourly_a, cutoffs, horizon_hours=horizon_hours)
+            if name == "lgbm_trip_residual":
+                lgbm_a_preds = res_a["predictions_hourly"]
+            sens_models[name] = {
+                "rule_B": {
+                    "trip_pinball_p75": models_out[name]["trip_overall"]["pinball_p75"],
+                    "hourly_pinball_p75": models_out[name]["hourly_overall"]["pinball_p75"],
+                },
+                "rule_A": {
+                    "trip_pinball_p75": res_a["trip_overall"]["pinball_p75"],
+                    "hourly_pinball_p75": res_a["hourly_overall"]["pinball_p75"],
+                },
             }
 
-    # Rule B vs. Rule A sensitivity check.
-    rule_sensitivity: dict[str, Any] | None = None
-    if rule.lower() == "both":
-        trips_a, hourly_a, weather_a, raw_fc_a = _load_source_frames(
-            source=source, rule="A", data_dir=data_dir, cfg_path=cfg_path, git_ref=git_ref
+    med_diff = float("nan")
+    if lgbm_b_preds is not None and lgbm_a_preds is not None and not lgbm_b_preds.empty and not lgbm_a_preds.empty:
+        pb = lgbm_b_preds[["corridor_id", "target_hour_utc", "q75"]].drop_duplicates(
+            ["corridor_id", "target_hour_utc"]
         )
-        sens_suite = _build_model_suite(
-            weather_df=weather_a,
-            schedule=schedule,
-            cfg=cfg,
-            raw_forecasts_df=raw_fc_a,
-            calendar_df=calendar_df,
-            skip_chronos=skip_chronos,
+        pa = lgbm_a_preds[["corridor_id", "target_hour_utc", "q75"]].drop_duplicates(
+            ["corridor_id", "target_hour_utc"]
         )
-        sens_names = {"gtfs_timetable", "lgbm_trip_residual"}
-        if not skip_chronos and CHRONOS_AVAILABLE:
-            sens_names.add("chronos_cross_learning")
-        sens_models: dict[str, Any] = {}
-        lgbm_b_preds = cached_hourly_preds.get("lgbm_trip_residual")
-        lgbm_a_preds = None
-        for name, _family, _params, fn in sens_suite:
-            if name in sens_names:
-                res_a = rolling_test(fn, trips_a, hourly_a, cutoffs, horizon_hours=horizon_hours)
-                if name == "lgbm_trip_residual":
-                    lgbm_a_preds = res_a["predictions_hourly"]
-                sens_models[name] = {
-                    "rule_B": {
-                        "trip_pinball_p75": models_out[name]["trip_overall"]["pinball_p75"],
-                        "hourly_pinball_p75": models_out[name]["hourly_overall"]["pinball_p75"],
-                    },
-                    "rule_A": {
-                        "trip_pinball_p75": res_a["trip_overall"]["pinball_p75"],
-                        "hourly_pinball_p75": res_a["hourly_overall"]["pinball_p75"],
-                    },
-                }
+        joined = pb.merge(pa, on=["corridor_id", "target_hour_utc"], suffixes=("_b", "_a"))
+        if not joined.empty:
+            med_diff = float(np.median(np.abs(joined["q75_b"] - joined["q75_a"])))
+    return {"median_abs_p75_diff_sec": med_diff, "models": sens_models}
 
-        med_diff = float("nan")
-        if lgbm_b_preds is not None and lgbm_a_preds is not None and not lgbm_b_preds.empty and not lgbm_a_preds.empty:
-            pb = lgbm_b_preds[["corridor_id", "target_hour_utc", "q75"]].drop_duplicates(
-                ["corridor_id", "target_hour_utc"]
-            )
-            pa = lgbm_a_preds[["corridor_id", "target_hour_utc", "q75"]].drop_duplicates(
-                ["corridor_id", "target_hour_utc"]
-            )
-            joined = pb.merge(pa, on=["corridor_id", "target_hour_utc"], suffixes=("_b", "_a"))
-            if not joined.empty:
-                med_diff = float(np.median(np.abs(joined["q75_b"] - joined["q75_a"])))
-        rule_sensitivity = {"median_abs_p75_diff_sec": med_diff, "models": sens_models}
 
-    # Select winning LightGBM variant for lightweight Streamlit Cloud serving.
+def _package_and_gate_champion(
+    models_out: dict[str, Any],
+    trips_df: pd.DataFrame,
+    weather_df: pd.DataFrame,
+    schedule: GTFSSchedule,
+    cfg: dict[str, Any],
+    horizon_hours: int,
+    raw_fc_df: pd.DataFrame | None,
+    calendar_df: pd.DataFrame,
+    source: str,
+    primary_rule: str,
+    common_tags: dict[str, Any],
+    model_name: str,
+    register_model: bool,
+) -> dict[str, Any]:
     lgbm_candidates = [k for k in ("lgbm_trip_residual", "lgbm_trip_raw", "lgbm_hourly_residual") if k in models_out]
-    best_lgbm_name = min(
-        lgbm_candidates,
-        key=lambda k: models_out[k]["trip_overall"]["pinball_p75"],
-    )
+    best_lgbm_name = min(lgbm_candidates, key=lambda k: models_out[k]["trip_overall"]["pinball_p75"])
     target_mode = "raw" if best_lgbm_name == "lgbm_trip_raw" else "residual"
     granularity = "hourly" if best_lgbm_name == "lgbm_hourly_residual" else "trip"
 
@@ -513,10 +460,7 @@ def run_benchmark(
         calendar_df=calendar_df,
         granularity=granularity,
     )
-    fitted_lgbm = QuantileLightGBMForecaster(
-        target_mode=target_mode,
-        granularity=granularity,
-    ).fit(full_train)
+    fitted_lgbm = QuantileLightGBMForecaster(target_mode=target_mode, granularity=granularity).fit(full_train)
     corridor_gtfs = {
         cid: float(schedule.trips_df[schedule.trips_df["corridor_id"] == cid]["t_gtfs_sec"].median())
         for cid in schedule.corridors
@@ -565,13 +509,104 @@ def run_benchmark(
             "min_gain": min_gain,
         }
 
-    champion_gate = {
+    return {
         "deployable_model": best_lgbm_name,
         "deploy_run_id": deploy_run_id,
         "noise_std": float(noise_std),
         "min_gain": float(min_gain),
         **gate_res,
     }
+
+
+def run_benchmark(
+    source: str = "real",
+    rule: str = "both",
+    horizon_hours: int = 6,
+    skip_chronos: bool = False,
+    data_dir: Path = Path("data/processed"),
+    cfg_path: Path = DEFAULT_CONFIG_PATH,
+    git_ref: str = "origin/data-snapshots",
+    tracking_uri: str | None = None,
+    experiment_name: str = DEFAULT_EXPERIMENT_NAME,
+    model_name: str = DEFAULT_MODEL_NAME,
+    reports_dir: Path = Path("reports"),
+    register_model: bool = True,
+    max_eval_days: int = 7,
+) -> dict[str, Any]:
+    """Run the rolling benchmark, ablations, MLflow logging, and Champion gate."""
+    cfg = load_config(cfg_path)
+    schedule = load_gtfs_schedule(cfg, git_ref=git_ref)
+    calendar_df = load_cluj_calendar()
+
+    primary_rule = "B" if rule.lower() in ("b", "both") else "A"
+    trips_df, hourly_df, weather_df, raw_fc_df = _load_source_frames(
+        source=source, rule=primary_rule, data_dir=data_dir, cfg_path=cfg_path, git_ref=git_ref
+    )
+
+    cutoffs = generate_rolling_cutoffs(
+        hourly_df, horizon_hours=horizon_hours, max_eval_days=max_eval_days
+    )
+    if not cutoffs:
+        raise RuntimeError(f"No valid rolling cutoffs found for source={source!r}, rule={primary_rule!r}")
+
+    configure_mlflow(tracking_uri=tracking_uri, experiment_name=experiment_name)
+    suite = _build_model_suite(
+        weather_df=weather_df,
+        schedule=schedule,
+        cfg=cfg,
+        raw_forecasts_df=raw_fc_df,
+        calendar_df=calendar_df,
+        skip_chronos=skip_chronos,
+    )
+
+    models_out: dict[str, Any] = {}
+    cached_lgbm_preds: pd.DataFrame | None = None
+    common_tags = {
+        "data_source": source,
+        "labelling_rule": primary_rule,
+        "clean_start_date": CLEAN_REAL_START_DATE if source == "real" else "synthetic_all",
+        "n_cutoffs": len(cutoffs),
+        "horizon_hours": horizon_hours,
+    }
+
+    for name, family, params, fn in suite:
+        res = rolling_test(fn, trips_df, hourly_df, cutoffs, horizon_hours=horizon_hours)
+        if name == "lgbm_trip_residual":
+            cached_lgbm_preds = res["predictions_hourly"]
+        run_id = log_forecaster_run(
+            run_name=f"{name}_{source}_rule{primary_rule}_h{horizon_hours}",
+            metrics=_prefixed_metrics(res),
+            params={**params, "source": source, "rule": primary_rule, "horizon_hours": horizon_hours},
+            tags={**common_tags, "model_family": family, "model_name": name},
+        )
+        models_out[name] = {
+            "run_id": run_id,
+            "trip_overall": res["trip_overall"],
+            "hourly_overall": res["hourly_overall"],
+            "trip_per_cutoff": _df_to_records(res["trip_per_cutoff"]),
+            "hourly_per_cutoff": _df_to_records(res["hourly_per_cutoff"]),
+            "trip_by_horizon": _df_to_records(res["trip_by_horizon"]),
+            "trip_by_corridor": _df_to_records(res["trip_by_corridor"]),
+            "hourly_by_horizon": _df_to_records(res["hourly_by_horizon"]),
+        }
+
+    horizon_24h_summary = (
+        _run_horizon_24h_check(suite, trips_df, hourly_df, max_eval_days)
+        if horizon_hours == 6
+        else None
+    )
+    rule_sensitivity = (
+        _run_rule_sensitivity(
+            source, data_dir, cfg_path, git_ref, schedule, cfg, calendar_df,
+            cutoffs, horizon_hours, skip_chronos, models_out, cached_lgbm_preds,
+        )
+        if rule.lower() == "both"
+        else None
+    )
+    champion_gate = _package_and_gate_champion(
+        models_out, trips_df, weather_df, schedule, cfg, horizon_hours,
+        raw_fc_df, calendar_df, source, primary_rule, common_tags, model_name, register_model,
+    )
 
     summary: dict[str, Any] = {
         "source": source,
@@ -595,7 +630,7 @@ def run_benchmark(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train and benchmark Phase 2 forecasting models.")
+    parser = argparse.ArgumentParser(description="Train and benchmark forecasting models.")
     parser.add_argument("--source", choices=["real", "synthetic"], default="real")
     parser.add_argument("--rule", choices=["B", "A", "both"], default="both")
     parser.add_argument("--horizon", type=int, choices=[6, 24], default=6)

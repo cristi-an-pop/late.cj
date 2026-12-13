@@ -38,11 +38,12 @@ def _detect_stop_visits(
     cluster_gap_sec: float = 180.0,
 ) -> list[_StopDetection]:
     """Detect stop visits via pings inside radius or segment closest-approach crossings."""
-    raw: list[_StopDetection] = []
     dists = np.hypot(x - target_xy[0], y - target_xy[1])
-    for i in range(len(t_sec)):
-        if dists[i] <= radius_m:
-            raw.append(_StopDetection(t_sec=float(t_sec[i]), dist_m=float(dists[i]), ping_idx=i))
+    raw = [
+        _StopDetection(t_sec=float(t_sec[i]), dist_m=float(dists[i]), ping_idx=i)
+        for i in range(len(t_sec))
+        if dists[i] <= radius_m
+    ]
 
     for i in range(len(t_sec) - 1):
         t_frac, edge_dist = segment_closest_approach(
@@ -76,6 +77,57 @@ def _detect_stop_visits(
     return chosen
 
 
+def _label_geofence_segment(
+    clean: pd.DataFrame,
+    x: np.ndarray,
+    y: np.ndarray,
+    t_sec: np.ndarray,
+    seg_start: int,
+    seg_end: int,
+    vid: str,
+    corridor: CorridorGeometry,
+    schedule: GTFSSchedule,
+    radius_m: float,
+    min_ratio: float,
+    max_ratio: float,
+    max_path_ratio: float,
+    source: str,
+) -> list[dict[str, Any]]:
+    sx, sy, st = x[seg_start:seg_end], y[seg_start:seg_end], t_sec[seg_start:seg_end]
+    visits_a = _detect_stop_visits(sx, sy, st, corridor.origin_xy, radius_m=radius_m, pick_mode="departure")
+    visits_b = _detect_stop_visits(sx, sy, st, corridor.dest_xy, radius_m=radius_m, pick_mode="arrival")
+    if not visits_a or not visits_b:
+        return []
+
+    rows: list[dict[str, Any]] = []
+    origins = [(v.ping_idx, v.t_sec) for v in visits_a]
+    dests = [(v.ping_idx, v.t_sec) for v in visits_b]
+    seg_len_m = corridor.s_dest_m - corridor.s_origin_m
+    for idx_a, t_a, idx_b, t_b in pair_origin_dest_events(origins, dests):
+        lo_idx = seg_start + idx_a
+        hi_idx = min(seg_end, seg_start + idx_b + 2)
+        if seg_len_m > 0.0 and hi_idx - lo_idx >= 2:
+            path_m = float(np.sum(np.hypot(np.diff(x[lo_idx:hi_idx]), np.diff(y[lo_idx:hi_idx]))))
+            if path_m > max_path_ratio * seg_len_m + 500.0:
+                continue
+        row = build_trip_record(
+            corridor=corridor,
+            schedule=schedule,
+            vehicle_id=vid,
+            trip_ids_slice=clean["trip_id"].iloc[lo_idx:hi_idx],
+            t_dep_sec=t_a,
+            t_arr_sec=t_b,
+            t_pings_slice=t_sec[lo_idx:hi_idx],
+            rule="A",
+            source=source,
+            min_ratio=min_ratio,
+            max_ratio=max_ratio,
+        )
+        if row is not None:
+            rows.append(row)
+    return rows
+
+
 def label_corridor_geofence(
     pings_df: pd.DataFrame,
     corridor: CorridorGeometry,
@@ -90,10 +142,9 @@ def label_corridor_geofence(
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Label A->B travel times using geofence entry and closest-approach interpolation."""
     prepared = prepare_route_pings(pings_df, corridor.route_id)
-    rule_name = "A"
     diag: dict[str, Any] = {
         "corridor_id": corridor.corridor_id,
-        "rule": rule_name,
+        "rule": "A",
         "radius_m": float(radius_m),
         "total_pings": len(prepared),
         "teleports_dropped": 0,
@@ -106,10 +157,12 @@ def label_corridor_geofence(
 
     trip_rows: list[dict[str, Any]] = []
     for vid, vdf in prepared.groupby("vehicle_id", sort=False):
-        x_all = vdf["x_m"].to_numpy(dtype=np.float64)
-        y_all = vdf["y_m"].to_numpy(dtype=np.float64)
-        t_all = vdf["t_sec"].to_numpy(dtype=np.float64)
-        keep = remove_isolated_teleports(x_all, y_all, t_all, max_jump_m=max_jump_m)
+        keep = remove_isolated_teleports(
+            vdf["x_m"].to_numpy(dtype=np.float64),
+            vdf["y_m"].to_numpy(dtype=np.float64),
+            vdf["t_sec"].to_numpy(dtype=np.float64),
+            max_jump_m=max_jump_m,
+        )
         diag["teleports_dropped"] += int((~keep).sum())
 
         clean = vdf.loc[keep].reset_index(drop=True)
@@ -123,44 +176,12 @@ def label_corridor_geofence(
         diag["segments"] += len(segments)
 
         for seg_start, seg_end in segments:
-            sx = x[seg_start:seg_end]
-            sy = y[seg_start:seg_end]
-            st = t_sec[seg_start:seg_end]
-
-            visits_a = _detect_stop_visits(
-                sx, sy, st, corridor.origin_xy, radius_m=radius_m, pick_mode="departure"
-            )
-            visits_b = _detect_stop_visits(
-                sx, sy, st, corridor.dest_xy, radius_m=radius_m, pick_mode="arrival"
-            )
-            if not visits_a or not visits_b:
-                continue
-
-            origins = [(v.ping_idx, v.t_sec) for v in visits_a]
-            dests = [(v.ping_idx, v.t_sec) for v in visits_b]
-            for idx_a, t_a, idx_b, t_b in pair_origin_dest_events(origins, dests):
-                lo_idx = seg_start + idx_a
-                hi_idx = min(seg_end, seg_start + idx_b + 2)
-                seg_len_m = corridor.s_dest_m - corridor.s_origin_m
-                if seg_len_m > 0.0 and hi_idx - lo_idx >= 2:
-                    path_m = float(np.sum(np.hypot(np.diff(x[lo_idx:hi_idx]), np.diff(y[lo_idx:hi_idx]))))
-                    if path_m > max_path_ratio * seg_len_m + 500.0:
-                        continue
-                row = build_trip_record(
-                    corridor=corridor,
-                    schedule=schedule,
-                    vehicle_id=str(vid),
-                    trip_ids_slice=clean["trip_id"].iloc[lo_idx:hi_idx],
-                    t_dep_sec=t_a,
-                    t_arr_sec=t_b,
-                    t_pings_slice=t_sec[lo_idx:hi_idx],
-                    rule=rule_name,
-                    source=source,
-                    min_ratio=min_ratio,
-                    max_ratio=max_ratio,
+            trip_rows.extend(
+                _label_geofence_segment(
+                    clean, x, y, t_sec, seg_start, seg_end, str(vid),
+                    corridor, schedule, radius_m, min_ratio, max_ratio, max_path_ratio, source,
                 )
-                if row is not None:
-                    trip_rows.append(row)
+            )
 
     if not trip_rows:
         return empty_frame_for_schema(TRIPS_SCHEMA), diag

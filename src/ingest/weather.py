@@ -1,9 +1,12 @@
 from __future__ import annotations
+
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
 import pyarrow as pa
 import requests
+
 from src.ingest.config import to_agency_local_time
 from src.io_utils import write_parquet_atomic
 

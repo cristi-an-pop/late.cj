@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+from src.constants import DEFAULT_TIMEZONE
+
 DEFAULT_CALENDAR_PATH = Path("data/external/cluj_calendar.csv")
 
 
@@ -50,7 +52,7 @@ def service_id_from_dow(dow_local: pd.Series) -> pd.Series:
 def add_calendar_features(
     df: pd.DataFrame,
     ts_col: str = "target_hour_utc",
-    tz_name: str = "Europe/Bucharest",
+    tz_name: str = DEFAULT_TIMEZONE,
     calendar_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Attach strictly known-future cyclical time, rush-hour, and Cluj calendar features."""

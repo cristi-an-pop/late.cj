@@ -1,11 +1,14 @@
 from __future__ import annotations
+
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
 import pyarrow as pa
 import requests
+
 from src.ingest.config import resolve_poll_interval, to_agency_local_time
 from src.io_utils import write_parquet_atomic
 

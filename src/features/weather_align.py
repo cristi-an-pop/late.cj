@@ -53,8 +53,7 @@ def load_raw_forecast_shards(
     df = pd.concat(frames, ignore_index=True)
     df["forecast_issued_at_utc"] = pd.to_datetime(df["forecast_issued_at_utc"], utc=True)
     df["target_time_utc"] = pd.to_datetime(df["target_time_utc"], utc=True).dt.floor("h")
-    df = df.sort_values(["target_time_utc", "forecast_issued_at_utc"]).reset_index(drop=True)
-    return df
+    return df.sort_values(["target_time_utc", "forecast_issued_at_utc"]).reset_index(drop=True)
 
 
 def _lookup_origin_forecast_map(
@@ -81,12 +80,43 @@ def _lookup_origin_forecast_map(
         for t_utc, grp in rf.groupby("target_time_utc", sort=False):
             fc_by_target[pd.Timestamp(t_utc)] = grp
 
-    wh_by_hour: dict[pd.Timestamp, pd.Series] = {}
+    wh_by_hour: dict[pd.Timestamp, dict[str, float]] = {}
     if not weather_hourly_df.empty:
         wh = weather_hourly_df.copy()
         wh["hour_utc"] = pd.to_datetime(wh["hour_utc"], utc=True).dt.floor("h")
-        for _, row in wh.drop_duplicates("hour_utc", keep="last").iterrows():
-            wh_by_hour[pd.Timestamp(row["hour_utc"])] = row
+        wh = wh.drop_duplicates("hour_utc", keep="last")
+        fc_1h_fields = [
+            ("fc_temperature_2m", "fc_1h_temperature_2m"),
+            ("fc_precipitation", "fc_1h_precipitation"),
+            ("fc_precipitation_probability", "fc_1h_precipitation_probability"),
+            ("fc_snowfall", "fc_1h_snowfall"),
+            ("fc_wind_speed_10m", "fc_1h_wind_speed_10m"),
+            ("fc_visibility", "fc_1h_visibility"),
+            ("fc_weather_code", "fc_1h_weather_code"),
+        ]
+        col_arrays = {
+            dst: (
+                pd.to_numeric(wh[src], errors="coerce").to_numpy(dtype=np.float64)
+                if src in wh.columns
+                else np.full(len(wh), np.nan, dtype=np.float64)
+            )
+            for dst, src in fc_1h_fields
+        }
+        for i, h_utc in enumerate(wh["hour_utc"]):
+            wh_by_hour[pd.Timestamp(h_utc)] = {dst: float(arr[i]) for dst, arr in col_arrays.items()}
+
+    empty_fc = dict.fromkeys(
+        (
+            "fc_temperature_2m",
+            "fc_precipitation",
+            "fc_precipitation_probability",
+            "fc_snowfall",
+            "fc_wind_speed_10m",
+            "fc_visibility",
+            "fc_weather_code",
+        ),
+        float("nan"),
+    )
 
     for row in unique_pairs.itertuples(index=False):
         origin_utc = pd.Timestamp(row.origin_utc)
@@ -113,32 +143,12 @@ def _lookup_origin_forecast_map(
             }
             continue
 
-        # Fallback: on synthetic data (no separate raw forecast_24h shards) or real h == 1
+        # Fallback: synthetic data (no separate raw forecast_24h shards) or real h == 1
         # when fc_1h_* was issued at target_utc - 1h == origin_utc.
-        # Never use fc_1h_* for real h > 1 because that forecast was issued after origin_utc.
         if (is_synthetic or horizon_h <= 1) and target_utc in wh_by_hour:
-            wh_row = wh_by_hour[target_utc]
-            result[key] = {
-                "fc_temperature_2m": _to_float(wh_row.get("fc_1h_temperature_2m")),
-                "fc_precipitation": _to_float(wh_row.get("fc_1h_precipitation")),
-                "fc_precipitation_probability": _to_float(
-                    wh_row.get("fc_1h_precipitation_probability")
-                ),
-                "fc_snowfall": _to_float(wh_row.get("fc_1h_snowfall")),
-                "fc_wind_speed_10m": _to_float(wh_row.get("fc_1h_wind_speed_10m")),
-                "fc_visibility": _to_float(wh_row.get("fc_1h_visibility")),
-                "fc_weather_code": _to_float(wh_row.get("fc_1h_weather_code")),
-            }
+            result[key] = wh_by_hour[target_utc]
         else:
-            result[key] = {
-                "fc_temperature_2m": np.nan,
-                "fc_precipitation": np.nan,
-                "fc_precipitation_probability": np.nan,
-                "fc_snowfall": np.nan,
-                "fc_wind_speed_10m": np.nan,
-                "fc_visibility": np.nan,
-                "fc_weather_code": np.nan,
-            }
+            result[key] = empty_fc
 
     return result
 
@@ -197,11 +207,13 @@ def align_weather_for_pairs(
         wh = weather_hourly_df.copy()
         wh["hour_utc"] = pd.to_datetime(wh["hour_utc"], utc=True).dt.floor("h")
         wh = wh.drop_duplicates("hour_utc", keep="last")
-        for _, r in wh.iterrows():
-            h = pd.Timestamp(r["hour_utc"])
-            obs_temp_map[h] = _to_float(r.get("temperature_2m"))
-            obs_precip_map[h] = _to_float(r.get("precipitation"))
-            obs_snow_map[h] = _to_float(r.get("snowfall"))
+        hours = [pd.Timestamp(h) for h in wh["hour_utc"]]
+        temps = pd.to_numeric(wh["temperature_2m"], errors="coerce").to_numpy(dtype=np.float64)
+        precips = pd.to_numeric(wh["precipitation"], errors="coerce").to_numpy(dtype=np.float64)
+        snows = pd.to_numeric(wh["snowfall"], errors="coerce").to_numpy(dtype=np.float64)
+        obs_temp_map = dict(zip(hours, temps.tolist(), strict=True))
+        obs_precip_map = dict(zip(hours, precips.tolist(), strict=True))
+        obs_snow_map = dict(zip(hours, snows.tolist(), strict=True))
 
     origin_floor = out["origin_utc"].dt.floor("h")
     unique_origins = origin_floor.drop_duplicates()

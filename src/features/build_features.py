@@ -6,6 +6,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from src.constants import CORRIDOR_IDS, SERVICE_IDS, agency_timezone
 from src.data.gtfs_schedule import GTFSSchedule
 from src.features.calendar import add_calendar_features, is_rush_hour_timestamp, load_cluj_calendar
 from src.features.weather_align import (
@@ -13,11 +14,11 @@ from src.features.weather_align import (
     PAST_WEATHER_COLS,
     align_weather_for_pairs,
 )
-from src.io_utils import series_to_unix_seconds
+from src.io_utils import ensure_utc_timestamp, series_to_unix_seconds
 
 CLEAN_REAL_START_DATE = "2026-12-08"
-CORRIDOR_CATEGORIES = ["line_25", "line_35", "line_24B", "tram_102"]
-SERVICE_ID_CATEGORIES = ["LV", "S", "D"]
+CORRIDOR_CATEGORIES = CORRIDOR_IDS
+SERVICE_ID_CATEGORIES = SERVICE_IDS
 
 CAUSAL_LAG_COLS = [
     "origin_delay_last_1h",
@@ -91,6 +92,58 @@ def encode_categoricals(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _compute_origin_delay_stats(
+    hourly_delays: dict[tuple[str, pd.Timestamp], list[float]],
+    cid: str,
+    origin_floor: pd.Timestamp,
+) -> tuple[float, float, float, float, float, float, float]:
+    d1 = hourly_delays.get((cid, origin_floor - pd.Timedelta(hours=1)), [])
+    d2 = hourly_delays.get((cid, origin_floor - pd.Timedelta(hours=2)), [])
+    d3 = hourly_delays.get((cid, origin_floor - pd.Timedelta(hours=3)), [])
+    l1 = float(np.median(d1)) if d1 else np.nan
+    l2 = float(np.median(d2)) if d2 else np.nan
+    l3 = float(np.median(d3)) if d3 else np.nan
+    roll = d1 + d2 + d3
+    r_med = float(np.median(roll)) if roll else np.nan
+    r_p75 = float(np.percentile(roll, 75)) if roll else np.nan
+    trend = float(l1 - r_med) if (np.isfinite(l1) and np.isfinite(r_med)) else np.nan
+    return l1, l2, l3, r_med, r_p75, trend, float(len(d1))
+
+
+def _fill_target_lags_and_priors(
+    res: dict[str, np.ndarray],
+    idx: int,
+    cid: str,
+    target_hr: pd.Timestamp,
+    origin_floor: pd.Timestamp,
+    hr_loc: int,
+    is_wknd: bool,
+    hourly_delays: dict[tuple[str, pd.Timestamp], list[float]],
+    priors_wknd: dict[tuple[str, int, bool], list[float]],
+    priors_hr: dict[tuple[str, int], list[float]],
+    priors_cid: dict[str, list[float]],
+) -> None:
+    lag24_t = target_hr - pd.Timedelta(hours=24)
+    if lag24_t < origin_floor and (vals24 := hourly_delays.get((cid, lag24_t))):
+        res["target_delay_lag_24h"][idx] = float(np.median(vals24))
+        res["target_delay_p75_lag_24h"][idx] = float(np.percentile(vals24, 75))
+
+    lag48_t = target_hr - pd.Timedelta(hours=48)
+    if lag48_t < origin_floor and (vals48 := hourly_delays.get((cid, lag48_t))):
+        res["target_delay_lag_48h"][idx] = float(np.median(vals48))
+
+    lag168_t = target_hr - pd.Timedelta(hours=168)
+    if lag168_t < origin_floor and (vals168 := hourly_delays.get((cid, lag168_t))):
+        res["target_delay_lag_168h"][idx] = float(np.median(vals168))
+
+    # Expanding prior with hierarchical fallback: (cid, hr, wknd) -> (cid, hr) -> (cid,).
+    p_vals = priors_wknd.get((cid, hr_loc, is_wknd)) or priors_hr.get((cid, hr_loc)) or priors_cid.get(cid)
+    if p_vals:
+        res["hist_corridor_hour_median"][idx] = float(np.median(p_vals))
+        res["hist_corridor_hour_p75"][idx] = float(np.percentile(p_vals, 75))
+        res["hist_corridor_hour_count"][idx] = float(len(p_vals))
+
+
 def compute_causal_lag_features(
     pairs_df: pd.DataFrame,
     trips_df: pd.DataFrame,
@@ -108,10 +161,7 @@ def compute_causal_lag_features(
 
     if trips_df.empty:
         for col in CAUSAL_LAG_COLS:
-            if col == "origin_trip_count_last_1h" or col == "hist_corridor_hour_count":
-                out[col] = 0.0
-            else:
-                out[col] = np.nan
+            out[col] = 0.0 if col in ("origin_trip_count_last_1h", "hist_corridor_hour_count") else np.nan
         return out
 
     trips_sorted = trips_df.copy()
@@ -122,7 +172,6 @@ def compute_causal_lag_features(
     trips_sorted["is_weekend"] = trips_sorted["dow_local"].astype(int) >= 5
     trip_arr_ns = (series_to_unix_seconds(trips_sorted["arrival_utc"]) * 1e9).astype("int64")
 
-    # Pre-extract tuples for fast incremental scanning across sorted unique origins.
     trip_cids = trips_sorted["corridor_id"].astype(str).tolist()
     trip_dep_hrs = [pd.Timestamp(x) for x in trips_sorted["dep_hour_utc"]]
     trip_hr_locs = trips_sorted["hour_local"].astype(int).tolist()
@@ -134,7 +183,6 @@ def compute_causal_lag_features(
     priors_hr: dict[tuple[str, int], list[float]] = defaultdict(list)
     priors_cid: dict[str, list[float]] = defaultdict(list)
 
-    # Group row positions by unique origin timestamp sorted ascending.
     order = np.argsort(origin_ns, kind="mergesort")
     sorted_orig_ns = origin_ns[order]
 
@@ -153,9 +201,7 @@ def compute_causal_lag_features(
     pos = 0
     while pos < n_rows:
         cur_ns = sorted_orig_ns[pos]
-        end_pos = pos
-        while end_pos < n_rows and sorted_orig_ns[end_pos] == cur_ns:
-            end_pos += 1
+        end_pos = int(np.searchsorted(sorted_orig_ns, cur_ns, side="right"))
 
         # Advance completed-trip cursor strictly to arrival_utc <= origin_utc.
         end_trip_idx = int(np.searchsorted(trip_arr_ns, cur_ns, side="right"))
@@ -175,18 +221,7 @@ def compute_causal_lag_features(
             idx = int(order[k])
             cid = row_cids[idx]
             if cid not in origin_cache:
-                d1 = hourly_delays.get((cid, o_floor - pd.Timedelta(hours=1)), [])
-                d2 = hourly_delays.get((cid, o_floor - pd.Timedelta(hours=2)), [])
-                d3 = hourly_delays.get((cid, o_floor - pd.Timedelta(hours=3)), [])
-                l1 = float(np.median(d1)) if d1 else np.nan
-                l2 = float(np.median(d2)) if d2 else np.nan
-                l3 = float(np.median(d3)) if d3 else np.nan
-                roll = d1 + d2 + d3
-                r_med = float(np.median(roll)) if roll else np.nan
-                r_p75 = float(np.percentile(roll, 75)) if roll else np.nan
-                trend = float(l1 - r_med) if (np.isfinite(l1) and np.isfinite(r_med)) else np.nan
-                cnt1 = float(len(d1))
-                origin_cache[cid] = (l1, l2, l3, r_med, r_p75, trend, cnt1)
+                origin_cache[cid] = _compute_origin_delay_stats(hourly_delays, cid, o_floor)
 
             l1, l2, l3, r_med, r_p75, trend, cnt1 = origin_cache[cid]
             res["origin_delay_last_1h"][idx] = l1
@@ -197,37 +232,19 @@ def compute_causal_lag_features(
             res["origin_delay_trend_1h_vs_3h"][idx] = trend
             res["origin_trip_count_last_1h"][idx] = cnt1
 
-            t_hr = row_targets[idx]
-            lag24_t = t_hr - pd.Timedelta(hours=24)
-            lag48_t = t_hr - pd.Timedelta(hours=48)
-            lag168_t = t_hr - pd.Timedelta(hours=168)
-
-            if lag24_t < o_floor:
-                vals24 = hourly_delays.get((cid, lag24_t), [])
-                if vals24:
-                    res["target_delay_lag_24h"][idx] = float(np.median(vals24))
-                    res["target_delay_p75_lag_24h"][idx] = float(np.percentile(vals24, 75))
-            if lag48_t < o_floor:
-                vals48 = hourly_delays.get((cid, lag48_t), [])
-                if vals48:
-                    res["target_delay_lag_48h"][idx] = float(np.median(vals48))
-            if lag168_t < o_floor:
-                vals168 = hourly_delays.get((cid, lag168_t), [])
-                if vals168:
-                    res["target_delay_lag_168h"][idx] = float(np.median(vals168))
-
-            # Expanding prior with hierarchical fallback: (cid, hr, wknd) -> (cid, hr) -> (cid,).
-            hr_loc = row_hr_locs[idx]
-            wknd = row_wknds[idx]
-            p_vals = priors_wknd.get((cid, hr_loc, wknd))
-            if not p_vals:
-                p_vals = priors_hr.get((cid, hr_loc))
-            if not p_vals:
-                p_vals = priors_cid.get(cid)
-            if p_vals:
-                res["hist_corridor_hour_median"][idx] = float(np.median(p_vals))
-                res["hist_corridor_hour_p75"][idx] = float(np.percentile(p_vals, 75))
-                res["hist_corridor_hour_count"][idx] = float(len(p_vals))
+            _fill_target_lags_and_priors(
+                res,
+                idx,
+                cid,
+                row_targets[idx],
+                o_floor,
+                row_hr_locs[idx],
+                row_wknds[idx],
+                hourly_delays,
+                priors_wknd,
+                priors_hr,
+                priors_cid,
+            )
 
         pos = end_pos
 
@@ -274,10 +291,8 @@ def build_feature_table_for_pairs(
     out["route_type"] = out["corridor_id"].map(route_type_map).fillna(3.0).astype("float64")
     out["corridor_distance_km"] = out["corridor_id"].map(dist_km_map).fillna(5.0).astype("float64")
 
-    # Calendar & known-future GTFS fields.
     cal = calendar_df if calendar_df is not None else load_cluj_calendar()
-    tz_name = str(cfg.get("agency", {}).get("timezone", "Europe/Bucharest"))
-    out = add_calendar_features(out, ts_col="target_hour_utc", tz_name=tz_name, calendar_df=cal)
+    out = add_calendar_features(out, ts_col="target_hour_utc", tz_name=agency_timezone(cfg), calendar_df=cal)
 
     unique_gtfs = out[["corridor_id", "target_hour_utc", "service_id", "hour_local"]].drop_duplicates()
     gtfs_dur_map: dict[tuple[str, pd.Timestamp], float] = {}
@@ -321,7 +336,7 @@ def build_training_table_at_cutoff(
     granularity: str = "trip",
 ) -> pd.DataFrame:
     """Build horizon-expanded training table strictly from trips completed <= cutoff_utc."""
-    cutoff_ts = pd.Timestamp(cutoff_utc, tz="UTC") if pd.Timestamp(cutoff_utc).tzinfo is None else pd.Timestamp(cutoff_utc).tz_convert("UTC")
+    cutoff_ts = ensure_utc_timestamp(cutoff_utc)
     hist_trips = trips_df[pd.to_datetime(trips_df["arrival_utc"], utc=True) <= cutoff_ts].copy()
     if hist_trips.empty:
         return pd.DataFrame()
@@ -365,8 +380,7 @@ def build_training_table_at_cutoff(
         raw_forecasts_df=raw_forecasts_df,
         calendar_df=calendar_df,
     )
-    tz_name = str(cfg.get("agency", {}).get("timezone", "Europe/Bucharest"))
-    dep_local = pd.to_datetime(feat_df["departure_utc"], utc=True).dt.tz_convert(tz_name)
+    dep_local = pd.to_datetime(feat_df["departure_utc"], utc=True).dt.tz_convert(agency_timezone(cfg))
     feat_df["is_rush_hour_exact"] = is_rush_hour_timestamp(dep_local)
     return feat_df
 
@@ -382,23 +396,23 @@ def build_inference_table_at_cutoff(
     calendar_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Build the (corridor x horizon) inference grid at cutoff_utc with zero future leakage."""
-    cutoff_ts = pd.Timestamp(cutoff_utc, tz="UTC") if pd.Timestamp(cutoff_utc).tzinfo is None else pd.Timestamp(cutoff_utc).tz_convert("UTC")
+    cutoff_ts = ensure_utc_timestamp(cutoff_utc)
     hist_trips = trips_history_df[
         pd.to_datetime(trips_history_df["arrival_utc"], utc=True) <= cutoff_ts
     ].copy()
 
-    rows = []
-    for cid in schedule.corridors:
-        for h in range(1, horizon_hours + 1):
-            rows.append(
-                {
-                    "corridor_id": cid,
-                    "origin_utc": cutoff_ts,
-                    "target_hour_utc": cutoff_ts + pd.Timedelta(hours=h - 1),
-                    "horizon_h": float(h),
-                }
-            )
-    pairs = pd.DataFrame(rows)
+    pairs = pd.DataFrame(
+        [
+            {
+                "corridor_id": cid,
+                "origin_utc": cutoff_ts,
+                "target_hour_utc": cutoff_ts + pd.Timedelta(hours=h - 1),
+                "horizon_h": float(h),
+            }
+            for cid in schedule.corridors
+            for h in range(1, horizon_hours + 1)
+        ]
+    )
     return build_feature_table_for_pairs(
         pairs,
         trips_history_df=hist_trips,

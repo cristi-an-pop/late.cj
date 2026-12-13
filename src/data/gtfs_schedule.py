@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+from src.constants import DEFAULT_TIMEZONE, agency_timezone
 from src.io_utils import git_repo_root
 from src.labelling.geometry import (
     latlon_to_xy,
@@ -57,7 +58,7 @@ class GTFSSchedule:
         self,
         corridors: dict[str, CorridorGeometry],
         trips_df: pd.DataFrame,
-        timezone_name: str = "Europe/Bucharest",
+        timezone_name: str = DEFAULT_TIMEZONE,
     ) -> None:
         self.corridors = corridors
         self.trips_df = trips_df
@@ -198,115 +199,112 @@ def load_gtfs_bytes(
     return subprocess.check_output(["git", "-C", str(repo_root), "show", f"{git_ref}:{zip_paths[-1]}"])
 
 
-def load_gtfs_schedule(
-    cfg: dict[str, Any],
-    gtfs_bytes: bytes | None = None,
-    gtfs_path: Path | None = None,
-    git_ref: str = "origin/data-snapshots",
-) -> GTFSSchedule:
-    """Parse CLUJ.zip and build corridor geometries plus scheduled A->B travel times."""
-    raw = gtfs_bytes if gtfs_bytes is not None else load_gtfs_bytes(gtfs_path, git_ref=git_ref)
-    corridors_cfg = cfg["corridors"]
-    wanted_shapes = {str(c["shape_id"]) for c in corridors_cfg.values()}
-    wanted_stops = {int(c["origin_stop_id"]) for c in corridors_cfg.values()} | {
-        int(c["dest_stop_id"]) for c in corridors_cfg.values()
-    }
+def _read_gtfs_stops(zf: zipfile.ZipFile, wanted_stops: set[int]) -> dict[int, tuple[str, float, float]]:
+    stops: dict[int, tuple[str, float, float]] = {}
+    with io.TextIOWrapper(zf.open("stops.txt"), encoding="utf-8-sig") as fh:
+        for row in csv.DictReader(fh):
+            sid = int(row["stop_id"])
+            if sid in wanted_stops:
+                stops[sid] = (row["stop_name"], float(row["stop_lat"]), float(row["stop_lon"]))
+    return stops
 
-    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-        stops: dict[int, tuple[str, float, float]] = {}
-        with io.TextIOWrapper(zf.open("stops.txt"), encoding="utf-8-sig") as fh:
-            for row in csv.DictReader(fh):
+
+def _read_gtfs_shapes(zf: zipfile.ZipFile, wanted_shapes: set[str]) -> dict[str, list[tuple[int, float, float]]]:
+    raw_shapes: dict[str, list[tuple[int, float, float]]] = defaultdict(list)
+    with io.TextIOWrapper(zf.open("shapes.txt"), encoding="utf-8-sig") as fh:
+        for row in csv.DictReader(fh):
+            shid = str(row["shape_id"])
+            if shid in wanted_shapes:
+                raw_shapes[shid].append(
+                    (int(row["shape_pt_sequence"]), float(row["shape_pt_lat"]), float(row["shape_pt_lon"]))
+                )
+    return raw_shapes
+
+
+def _build_corridor_geometries(
+    corridors_cfg: dict[str, Any],
+    stops: dict[int, tuple[str, float, float]],
+    raw_shapes: dict[str, list[tuple[int, float, float]]],
+) -> tuple[dict[str, CorridorGeometry], dict[str, list[CorridorGeometry]]]:
+    corridors: dict[str, CorridorGeometry] = {}
+    shape_to_corridors: dict[str, list[CorridorGeometry]] = defaultdict(list)
+
+    for cid, c in corridors_cfg.items():
+        shid = str(c["shape_id"])
+        pts = sorted(raw_shapes[shid], key=lambda item: item[0])
+        if len(pts) < 2:
+            raise ValueError(f"Shape {shid} for {cid} has fewer than 2 points")
+        lats = np.array([p[1] for p in pts], dtype=np.float64)
+        lons = np.array([p[2] for p in pts], dtype=np.float64)
+        sx, sy = latlon_to_xy(lats, lons)
+        shape_xy = np.column_stack([sx, sy])
+        total_len = float(polyline_cumulative_length(shape_xy)[-1])
+
+        orig_id = int(c["origin_stop_id"])
+        dest_id = int(c["dest_stop_id"])
+        orig_name, orig_lat, orig_lon = stops[orig_id]
+        dest_name, dest_lat, dest_lon = stops[dest_id]
+        ox, oy = latlon_to_xy(orig_lat, orig_lon)
+        dx, dy = latlon_to_xy(dest_lat, dest_lon)
+
+        proj_s, proj_lat = project_points_onto_polyline(
+            np.array([[ox, oy], [dx, dy]], dtype=np.float64),
+            shape_xy,
+        )
+        geom = CorridorGeometry(
+            corridor_id=str(cid),
+            route_id=int(c["route_id"]),
+            route_short_name=str(c["route_short_name"]),
+            direction_id=int(c["direction_id"]),
+            shape_id=shid,
+            origin_stop_id=orig_id,
+            origin_stop_name=orig_name,
+            origin_lat=orig_lat,
+            origin_lon=orig_lon,
+            origin_xy=(float(ox), float(oy)),
+            dest_stop_id=dest_id,
+            dest_stop_name=dest_name,
+            dest_lat=dest_lat,
+            dest_lon=dest_lon,
+            dest_xy=(float(dx), float(dy)),
+            shape_xy=shape_xy,
+            total_shape_len_m=total_len,
+            s_origin_m=float(proj_s[0]),
+            s_dest_m=float(proj_s[1]),
+            origin_lateral_m=float(proj_lat[0]),
+            dest_lateral_m=float(proj_lat[1]),
+            role=str(c.get("role", "")),
+        )
+        corridors[str(cid)] = geom
+        shape_to_corridors[shid].append(geom)
+
+    return corridors, shape_to_corridors
+
+
+def _read_gtfs_scheduled_trips(
+    zf: zipfile.ZipFile,
+    wanted_shapes: set[str],
+    wanted_stops: set[int],
+    shape_to_corridors: dict[str, list[CorridorGeometry]],
+) -> pd.DataFrame:
+    trips_meta: dict[str, tuple[str, str]] = {}
+    with io.TextIOWrapper(zf.open("trips.txt"), encoding="utf-8-sig") as fh:
+        for row in csv.DictReader(fh):
+            shid = str(row["shape_id"])
+            if shid in wanted_shapes:
+                trips_meta[row["trip_id"]] = (str(row["service_id"]), shid)
+
+    stop_times_by_trip: dict[str, dict[int, tuple[int, int]]] = defaultdict(dict)
+    with io.TextIOWrapper(zf.open("stop_times.txt"), encoding="utf-8-sig") as fh:
+        for row in csv.DictReader(fh):
+            tid = row["trip_id"]
+            if tid in trips_meta:
                 sid = int(row["stop_id"])
                 if sid in wanted_stops:
-                    stops[sid] = (
-                        row["stop_name"],
-                        float(row["stop_lat"]),
-                        float(row["stop_lon"]),
+                    stop_times_by_trip[tid][sid] = (
+                        _parse_gtfs_hms(row["departure_time"]),
+                        _parse_gtfs_hms(row["arrival_time"]),
                     )
-
-        raw_shapes: dict[str, list[tuple[int, float, float]]] = defaultdict(list)
-        with io.TextIOWrapper(zf.open("shapes.txt"), encoding="utf-8-sig") as fh:
-            for row in csv.DictReader(fh):
-                shid = str(row["shape_id"])
-                if shid in wanted_shapes:
-                    raw_shapes[shid].append(
-                        (
-                            int(row["shape_pt_sequence"]),
-                            float(row["shape_pt_lat"]),
-                            float(row["shape_pt_lon"]),
-                        )
-                    )
-
-        corridors: dict[str, CorridorGeometry] = {}
-        shape_to_corridors: dict[str, list[CorridorGeometry]] = defaultdict(list)
-
-        for cid, c in corridors_cfg.items():
-            shid = str(c["shape_id"])
-            pts = sorted(raw_shapes[shid], key=lambda item: item[0])
-            if len(pts) < 2:
-                raise ValueError(f"Shape {shid} for {cid} has fewer than 2 points")
-            lats = np.array([p[1] for p in pts], dtype=np.float64)
-            lons = np.array([p[2] for p in pts], dtype=np.float64)
-            sx, sy = latlon_to_xy(lats, lons)
-            shape_xy = np.column_stack([sx, sy])
-            total_len = float(polyline_cumulative_length(shape_xy)[-1])
-
-            orig_id = int(c["origin_stop_id"])
-            dest_id = int(c["dest_stop_id"])
-            orig_name, orig_lat, orig_lon = stops[orig_id]
-            dest_name, dest_lat, dest_lon = stops[dest_id]
-            ox, oy = latlon_to_xy(orig_lat, orig_lon)
-            dx, dy = latlon_to_xy(dest_lat, dest_lon)
-
-            proj_s, proj_lat = project_points_onto_polyline(
-                np.array([[ox, oy], [dx, dy]], dtype=np.float64),
-                shape_xy,
-            )
-            geom = CorridorGeometry(
-                corridor_id=str(cid),
-                route_id=int(c["route_id"]),
-                route_short_name=str(c["route_short_name"]),
-                direction_id=int(c["direction_id"]),
-                shape_id=shid,
-                origin_stop_id=orig_id,
-                origin_stop_name=orig_name,
-                origin_lat=orig_lat,
-                origin_lon=orig_lon,
-                origin_xy=(float(ox), float(oy)),
-                dest_stop_id=dest_id,
-                dest_stop_name=dest_name,
-                dest_lat=dest_lat,
-                dest_lon=dest_lon,
-                dest_xy=(float(dx), float(dy)),
-                shape_xy=shape_xy,
-                total_shape_len_m=total_len,
-                s_origin_m=float(proj_s[0]),
-                s_dest_m=float(proj_s[1]),
-                origin_lateral_m=float(proj_lat[0]),
-                dest_lateral_m=float(proj_lat[1]),
-                role=str(c.get("role", "")),
-            )
-            corridors[str(cid)] = geom
-            shape_to_corridors[shid].append(geom)
-
-        trips_meta: dict[str, tuple[str, str]] = {}
-        with io.TextIOWrapper(zf.open("trips.txt"), encoding="utf-8-sig") as fh:
-            for row in csv.DictReader(fh):
-                shid = str(row["shape_id"])
-                if shid in wanted_shapes:
-                    trips_meta[row["trip_id"]] = (str(row["service_id"]), shid)
-
-        stop_times_by_trip: dict[str, dict[int, tuple[int, int]]] = defaultdict(dict)
-        with io.TextIOWrapper(zf.open("stop_times.txt"), encoding="utf-8-sig") as fh:
-            for row in csv.DictReader(fh):
-                tid = row["trip_id"]
-                if tid in trips_meta:
-                    sid = int(row["stop_id"])
-                    if sid in wanted_stops:
-                        stop_times_by_trip[tid][sid] = (
-                            _parse_gtfs_hms(row["departure_time"]),
-                            _parse_gtfs_hms(row["arrival_time"]),
-                        )
 
     trip_rows: list[dict[str, Any]] = []
     for tid, (svc, shid) in trips_meta.items():
@@ -328,7 +326,27 @@ def load_gtfs_schedule(
                             "dep_hour": (dep_sec // 3600) % 24,
                         }
                     )
+    return pd.DataFrame(trip_rows)
 
-    trips_df = pd.DataFrame(trip_rows)
-    tz_name = str(cfg.get("agency", {}).get("timezone", "Europe/Bucharest"))
-    return GTFSSchedule(corridors=corridors, trips_df=trips_df, timezone_name=tz_name)
+
+def load_gtfs_schedule(
+    cfg: dict[str, Any],
+    gtfs_bytes: bytes | None = None,
+    gtfs_path: Path | None = None,
+    git_ref: str = "origin/data-snapshots",
+) -> GTFSSchedule:
+    """Parse CLUJ.zip and build corridor geometries plus scheduled A->B travel times."""
+    raw = gtfs_bytes if gtfs_bytes is not None else load_gtfs_bytes(gtfs_path, git_ref=git_ref)
+    corridors_cfg = cfg["corridors"]
+    wanted_shapes = {str(c["shape_id"]) for c in corridors_cfg.values()}
+    wanted_stops = {int(c["origin_stop_id"]) for c in corridors_cfg.values()} | {
+        int(c["dest_stop_id"]) for c in corridors_cfg.values()
+    }
+
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        stops = _read_gtfs_stops(zf, wanted_stops)
+        raw_shapes = _read_gtfs_shapes(zf, wanted_shapes)
+        corridors, shape_to_corridors = _build_corridor_geometries(corridors_cfg, stops, raw_shapes)
+        trips_df = _read_gtfs_scheduled_trips(zf, wanted_shapes, wanted_stops, shape_to_corridors)
+
+    return GTFSSchedule(corridors=corridors, trips_df=trips_df, timezone_name=agency_timezone(cfg))

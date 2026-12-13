@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -6,7 +7,9 @@ import sys
 import zipfile
 from pathlib import Path
 from typing import Any
+
 import requests
+
 from src.ingest.config import DEFAULT_CONFIG_PATH, load_config
 from src.ingest.gtfs import snapshot_gtfs
 from src.ingest.tranzy import collect_vehicle_batch, snapshot_tranzy_static

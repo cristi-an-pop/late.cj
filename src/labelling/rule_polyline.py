@@ -32,6 +32,92 @@ def _crossing_time(
     return float(t1 + frac * (t2 - t1))
 
 
+def _detect_polyline_crossings(
+    ss: np.ndarray,
+    st: np.ndarray,
+    corridor: CorridorGeometry,
+    terminus_adjusted: bool,
+    s_cross_b: float,
+    s_cross_b_fallback: float,
+) -> tuple[list[tuple[int, float]], list[tuple[int, float]]]:
+    crossings_a: list[tuple[int, float]] = []
+    crossings_b_primary: list[tuple[int, float]] = []
+    crossings_b_fallback: list[tuple[int, float]] = []
+    s_cross_a = corridor.s_origin_m
+    eps = 1e-3
+
+    for k in range(len(ss) - 1):
+        s1, s2 = float(ss[k]), float(ss[k + 1])
+        t1, t2 = float(st[k]), float(st[k + 1])
+        if s2 <= s1:
+            continue
+
+        if (s1 - eps <= s_cross_a < s2) or (s1 < s_cross_a <= s2 + eps):
+            crossings_a.append((k, _crossing_time(s1, s2, t1, t2, s_cross_a)))
+
+        if s1 < s_cross_b <= s2 + eps:
+            t_b = _crossing_time(s1, s2, t1, t2, s_cross_b)
+            if terminus_adjusted:
+                seg_speed = (s2 - s1) / max(1.0, t2 - t1)
+                residual = min(10.0, max(0.0, corridor.s_dest_m - s_cross_b) / max(seg_speed, 4.0))
+                t_b += residual
+            crossings_b_primary.append((k, t_b))
+        elif terminus_adjusted and s1 < s_cross_b_fallback <= s2 + eps:
+            crossings_b_fallback.append((k, t2))
+
+    return crossings_a, (crossings_b_primary or crossings_b_fallback)
+
+
+def _label_polyline_segment(
+    clean: pd.DataFrame,
+    s_m: np.ndarray,
+    t_sec: np.ndarray,
+    seg_start: int,
+    seg_end: int,
+    vid: str,
+    corridor: CorridorGeometry,
+    schedule: GTFSSchedule,
+    terminus_adjusted: bool,
+    s_cross_b: float,
+    s_cross_b_fallback: float,
+    min_ratio: float,
+    max_ratio: float,
+    source: str,
+) -> list[dict[str, Any]]:
+    ss = s_m[seg_start:seg_end]
+    st = t_sec[seg_start:seg_end]
+    crossings_a, crossings_b = _detect_polyline_crossings(
+        ss, st, corridor, terminus_adjusted, s_cross_b, s_cross_b_fallback
+    )
+    if not crossings_a or not crossings_b:
+        return []
+
+    rows: list[dict[str, Any]] = []
+    for k_a, t_a, k_b, t_b in pair_origin_dest_events(crossings_a, crossings_b):
+        # Guard against hidden full reversal between origin and destination crossings.
+        if float(np.min(ss[k_a + 1 : k_b + 2])) < corridor.s_origin_m - 200.0:
+            continue
+
+        lo_idx = seg_start + k_a
+        hi_idx = min(seg_end, seg_start + k_b + 2)
+        row = build_trip_record(
+            corridor=corridor,
+            schedule=schedule,
+            vehicle_id=vid,
+            trip_ids_slice=clean["trip_id"].iloc[lo_idx:hi_idx],
+            t_dep_sec=t_a,
+            t_arr_sec=t_b,
+            t_pings_slice=t_sec[lo_idx:hi_idx],
+            rule="B",
+            source=source,
+            min_ratio=min_ratio,
+            max_ratio=max_ratio,
+        )
+        if row is not None:
+            rows.append(row)
+    return rows
+
+
 def label_corridor_polyline(
     pings_df: pd.DataFrame,
     corridor: CorridorGeometry,
@@ -45,10 +131,9 @@ def label_corridor_polyline(
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Label A->B travel times via polyline projection s(t), keeping trip_id=null pings."""
     prepared = prepare_route_pings(pings_df, corridor.route_id)
-    rule_name = "B"
     diag: dict[str, Any] = {
         "corridor_id": corridor.corridor_id,
-        "rule": rule_name,
+        "rule": "B",
         "max_lateral_m": float(max_lateral_m),
         "total_pings": len(prepared),
         "off_route_pings": 0,
@@ -76,17 +161,18 @@ def label_corridor_polyline(
     if len(on_route) < 2:
         return empty_frame_for_schema(TRIPS_SCHEMA), diag
 
-    s_cross_a = corridor.s_origin_m
     terminus_adjusted = corridor.s_dest_m >= corridor.total_shape_len_m - 55.0
     s_cross_b = corridor.total_shape_len_m - 25.0 if terminus_adjusted else corridor.s_dest_m
     s_cross_b_fallback = corridor.total_shape_len_m - 50.0
 
     trip_rows: list[dict[str, Any]] = []
     for vid, vdf in on_route.groupby("vehicle_id", sort=False):
-        x_raw = vdf["x_m"].to_numpy(dtype=np.float64)
-        y_raw = vdf["y_m"].to_numpy(dtype=np.float64)
-        t_raw = vdf["t_sec"].to_numpy(dtype=np.float64)
-        keep = remove_isolated_teleports(x_raw, y_raw, t_raw, max_jump_m=max_jump_m)
+        keep = remove_isolated_teleports(
+            vdf["x_m"].to_numpy(dtype=np.float64),
+            vdf["y_m"].to_numpy(dtype=np.float64),
+            vdf["t_sec"].to_numpy(dtype=np.float64),
+            max_jump_m=max_jump_m,
+        )
         diag["teleports_dropped"] += int((~keep).sum())
 
         clean = vdf.loc[keep].reset_index(drop=True)
@@ -104,60 +190,13 @@ def label_corridor_polyline(
         diag["segments"] += len(segments)
 
         for seg_start, seg_end in segments:
-            ss = s_m[seg_start:seg_end]
-            st = t_sec[seg_start:seg_end]
-
-            crossings_a: list[tuple[int, float]] = []
-            crossings_b_primary: list[tuple[int, float]] = []
-            crossings_b_fallback: list[tuple[int, float]] = []
-
-            for k in range(len(ss) - 1):
-                s1, s2 = float(ss[k]), float(ss[k + 1])
-                t1, t2 = float(st[k]), float(st[k + 1])
-                if s2 <= s1:
-                    continue
-
-                eps = 1e-3
-                if (s1 - eps <= s_cross_a < s2) or (s1 < s_cross_a <= s2 + eps):
-                    t_a = _crossing_time(s1, s2, t1, t2, s_cross_a)
-                    crossings_a.append((k, t_a))
-
-                if s1 < s_cross_b <= s2 + eps:
-                    t_b = _crossing_time(s1, s2, t1, t2, s_cross_b)
-                    if terminus_adjusted:
-                        seg_speed = (s2 - s1) / max(1.0, t2 - t1)
-                        residual = min(10.0, max(0.0, corridor.s_dest_m - s_cross_b) / max(seg_speed, 4.0))
-                        t_b += residual
-                    crossings_b_primary.append((k, t_b))
-                elif terminus_adjusted and s1 < s_cross_b_fallback <= s2 + eps:
-                    crossings_b_fallback.append((k, t2))
-
-            crossings_b = crossings_b_primary if crossings_b_primary else crossings_b_fallback
-            if not crossings_a or not crossings_b:
-                continue
-
-            for k_a, t_a, k_b, t_b in pair_origin_dest_events(crossings_a, crossings_b):
-                # Guard against hidden full reversal between origin and destination crossings.
-                if float(np.min(ss[k_a + 1 : k_b + 2])) < s_cross_a - 200.0:
-                    continue
-
-                lo_idx = seg_start + k_a
-                hi_idx = min(seg_end, seg_start + k_b + 2)
-                row = build_trip_record(
-                    corridor=corridor,
-                    schedule=schedule,
-                    vehicle_id=str(vid),
-                    trip_ids_slice=clean["trip_id"].iloc[lo_idx:hi_idx],
-                    t_dep_sec=t_a,
-                    t_arr_sec=t_b,
-                    t_pings_slice=t_sec[lo_idx:hi_idx],
-                    rule=rule_name,
-                    source=source,
-                    min_ratio=min_ratio,
-                    max_ratio=max_ratio,
+            trip_rows.extend(
+                _label_polyline_segment(
+                    clean, s_m, t_sec, seg_start, seg_end, str(vid),
+                    corridor, schedule, terminus_adjusted, s_cross_b, s_cross_b_fallback,
+                    min_ratio, max_ratio, source,
                 )
-                if row is not None:
-                    trip_rows.append(row)
+            )
 
     if not trip_rows:
         return empty_frame_for_schema(TRIPS_SCHEMA), diag

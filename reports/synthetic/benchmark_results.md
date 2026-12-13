@@ -1,4 +1,4 @@
-# Benchmark Results — `late.cj` Phase 2 (synthetic · Rule B)
+# Benchmark Results — `late.cj` (synthetic · Rule B)
 
 - **Cutoffs (H=6h):** 6 (2026-12-05T02:00:00+00:00 -> 2026-12-06T14:00:00+00:00)
 - **Clean Trips:** 9304 | **Observed Corridor-Hours:** 1517

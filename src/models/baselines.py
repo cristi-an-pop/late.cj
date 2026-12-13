@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+from src.constants import DEFAULT_TIMEZONE
 from src.data.gtfs_schedule import GTFSSchedule
 from src.eval.metrics import QUANTILE_COLS, QUANTILES, enforce_quantile_monotonicity
 
@@ -13,7 +14,7 @@ def _target_grid(
     cutoff_utc: pd.Timestamp,
     horizon_hours: int,
     schedule: GTFSSchedule,
-    tz_name: str = "Europe/Bucharest",
+    tz_name: str = DEFAULT_TIMEZONE,
 ) -> list[dict[str, object]]:
     tz = ZoneInfo(tz_name)
     rows: list[dict[str, object]] = []
@@ -40,7 +41,7 @@ def gtfs_timetable_forecast(
     hist_trips: pd.DataFrame,
     hist_hourly: pd.DataFrame,
     schedule: GTFSSchedule,
-    tz_name: str = "Europe/Bucharest",
+    tz_name: str = DEFAULT_TIMEZONE,
 ) -> pd.DataFrame:
     """Official static GTFS timetable baseline (same schedule value across all quantiles)."""
     del hist_trips, hist_hourly
@@ -62,7 +63,7 @@ def historical_quantile_forecast(
     hist_trips: pd.DataFrame,
     hist_hourly: pd.DataFrame,
     schedule: GTFSSchedule,
-    tz_name: str = "Europe/Bucharest",
+    tz_name: str = DEFAULT_TIMEZONE,
 ) -> pd.DataFrame:
     """Empirical quantiles grouped by (corridor, hour_local, is_weekend) with causal fallback."""
     del hist_hourly
@@ -107,17 +108,15 @@ def historical_quantile_forecast(
     return enforce_quantile_monotonicity(pd.DataFrame(out_rows))
 
 
-def seasonal_naive_24h_forecast(
-    cutoff_utc: pd.Timestamp,
-    horizon_hours: int,
+def _build_seasonal_naive_indices(
     hist_trips: pd.DataFrame,
     hist_hourly: pd.DataFrame,
-    schedule: GTFSSchedule,
-    tz_name: str = "Europe/Bucharest",
-) -> pd.DataFrame:
-    """24-hour seasonal naive baseline using observed trips at (corridor, target_hour - 24h)."""
-    grid = _target_grid(cutoff_utc, horizon_hours, schedule, tz_name=tz_name)
-
+) -> tuple[
+    dict[tuple[str, pd.Timestamp], np.ndarray],
+    dict[str, dict[str, float]],
+    dict[str, dict[str, float]],
+    dict[tuple[str, int], float],
+]:
     hour_trips: dict[tuple[str, pd.Timestamp], np.ndarray] = {}
     cid_spread: dict[str, dict[str, float]] = {}
     cid_quantiles: dict[str, dict[str, float]] = {}
@@ -140,6 +139,24 @@ def seasonal_naive_24h_forecast(
         for (cid, hr), grp in obs.groupby(["corridor_id", "hour_local"]):
             hr_median[(str(cid), int(hr))] = float(grp["t_actual_sec_median"].median())
 
+    return hour_trips, cid_spread, cid_quantiles, hr_median
+
+
+def seasonal_naive_24h_forecast(
+    cutoff_utc: pd.Timestamp,
+    horizon_hours: int,
+    hist_trips: pd.DataFrame,
+    hist_hourly: pd.DataFrame,
+    schedule: GTFSSchedule,
+    tz_name: str = DEFAULT_TIMEZONE,
+) -> pd.DataFrame:
+    """24-hour seasonal naive baseline using observed trips at (corridor, target_hour - 24h)."""
+    grid = _target_grid(cutoff_utc, horizon_hours, schedule, tz_name=tz_name)
+    hour_trips, cid_spread, cid_quantiles, hr_median = _build_seasonal_naive_indices(
+        hist_trips, hist_hourly
+    )
+    zero_spread = dict.fromkeys(QUANTILE_COLS, 0.0)
+
     out_rows = []
     for row in grid:
         cid = str(row["corridor_id"])
@@ -151,16 +168,16 @@ def seasonal_naive_24h_forecast(
             q_dict = _quantiles_from_values(lag_vals)
         elif lag_vals is not None and len(lag_vals) == 1:
             pt = float(lag_vals[0])
-            spread = cid_spread.get(cid, {col: 0.0 for col in QUANTILE_COLS})
+            spread = cid_spread.get(cid, zero_spread)
             q_dict = {col: pt + spread[col] for col in QUANTILE_COLS}
         elif (cid, hr) in hr_median:
             pt = hr_median[(cid, hr)]
-            spread = cid_spread.get(cid, {col: 0.0 for col in QUANTILE_COLS})
+            spread = cid_spread.get(cid, zero_spread)
             q_dict = {col: pt + spread[col] for col in QUANTILE_COLS}
         elif cid in cid_quantiles:
             q_dict = cid_quantiles[cid]
         else:
-            q_dict = {col: float(row["t_gtfs_sec"]) for col in QUANTILE_COLS}
+            q_dict = dict.fromkeys(QUANTILE_COLS, float(row["t_gtfs_sec"]))
 
         out_rows.append(
             {

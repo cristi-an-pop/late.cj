@@ -1,9 +1,12 @@
 from __future__ import annotations
+
 from datetime import UTC, datetime
 from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+
 from src.data.gtfs_schedule import GTFSSchedule
 from src.io_utils import write_parquet_atomic
 

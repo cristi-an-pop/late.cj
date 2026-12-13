@@ -8,6 +8,8 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
+from src.constants import agency_timezone
+
 DEFAULT_CONFIG_PATH = Path("configs/routes.yaml")
 
 
@@ -30,9 +32,8 @@ def _parse_hhmm(value: str) -> time:
 
 def to_agency_local_time(now_utc: datetime, cfg: dict[str, Any]) -> datetime:
     """Convert a datetime to the agency's local timezone (defaults to UTC if naive)."""
-    tz_name = cfg.get("agency", {}).get("timezone", "Europe/Bucharest")
     aware_utc = now_utc if now_utc.tzinfo is not None else now_utc.replace(tzinfo=UTC)
-    return aware_utc.astimezone(ZoneInfo(tz_name))
+    return aware_utc.astimezone(ZoneInfo(agency_timezone(cfg)))
 
 
 def is_service_hours(now_utc: datetime, cfg: dict[str, Any]) -> bool:

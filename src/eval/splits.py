@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from src.constants import DEFAULT_TIMEZONE
 from src.eval.metrics import (
     QUANTILE_COLS,
     compute_mase_scale,
@@ -13,15 +14,9 @@ from src.eval.metrics import (
     evaluate_predictions,
 )
 from src.features.calendar import is_rush_hour_timestamp
+from src.io_utils import ensure_utc_timestamp
 
 ForecastFn = Callable[[pd.Timestamp, int, pd.DataFrame, pd.DataFrame], pd.DataFrame]
-
-
-def _ensure_utc(ts: pd.Timestamp | str) -> pd.Timestamp:
-    t = pd.Timestamp(ts)
-    if t.tzinfo is None:
-        return t.tz_localize("UTC")
-    return t.tz_convert("UTC")
 
 
 def split_at_cutoff(
@@ -35,7 +30,7 @@ def split_at_cutoff(
     if df.empty:
         raise ValueError("Cannot split an empty DataFrame at cutoff")
 
-    cutoff_ts = _ensure_utc(cutoff_utc)
+    cutoff_ts = ensure_utc_timestamp(cutoff_utc)
     end_ts = cutoff_ts + pd.Timedelta(hours=horizon_hours)
     ts_series = pd.to_datetime(df[ts_col], utc=True)
     max_ts = ts_series.max()
@@ -55,7 +50,7 @@ def split_at_cutoff(
 def generate_rolling_cutoffs(
     hourly_df: pd.DataFrame,
     horizon_hours: int = 6,
-    tz_name: str = "Europe/Bucharest",
+    tz_name: str = DEFAULT_TIMEZONE,
     max_eval_days: int = 7,
 ) -> list[pd.Timestamp]:
     """Build non-overlapping rolling cutoffs (04:00/10:00/16:00 EET for H=6, 04:00 for H=24)."""
@@ -71,7 +66,7 @@ def generate_rolling_cutoffs(
     tz = ZoneInfo(tz_name)
 
     if len(obs_dates) >= 2:
-        # Reserve Day 1 (or earlier days beyond max_eval_days) as warm-up history.
+        # Reserve the initial day (or earlier days beyond max_eval_days) as warm-up history.
         n_warmup = max(1, len(obs_dates) - max_eval_days)
         eval_dates = obs_dates[n_warmup:]
         local_hours = [4, 10, 16] if horizon_hours <= 6 else [4]
@@ -101,7 +96,7 @@ def rolling_test(
     hourly_df: pd.DataFrame,
     cutoffs: list[pd.Timestamp],
     horizon_hours: int = 6,
-    tz_name: str = "Europe/Bucharest",
+    tz_name: str = DEFAULT_TIMEZONE,
 ) -> dict[str, Any]:
     """Evaluate a forecast_fn across non-overlapping rolling cutoffs in both trip and hourly views."""
     trip_frames: list[pd.DataFrame] = []
@@ -112,7 +107,7 @@ def rolling_test(
     hourly_scales: list[float] = []
 
     for cutoff in cutoffs:
-        cutoff_ts = _ensure_utc(cutoff)
+        cutoff_ts = ensure_utc_timestamp(cutoff)
         hist_trips, test_trips = split_at_cutoff(
             trips_df, cutoff_ts, horizon_hours, ts_col="departure_utc", arrival_col="arrival_utc"
         )
@@ -131,7 +126,6 @@ def rolling_test(
             trip_scales.append(scale)
             hourly_scales.append(scale)
 
-        # 1. Primary view: individual held-out trips.
         if not test_trips.empty:
             tt = test_trips.copy()
             tt["departure_utc"] = pd.to_datetime(tt["departure_utc"], utc=True)
@@ -148,7 +142,6 @@ def rolling_test(
                 )
                 trip_cutoff_rows.append({"cutoff_utc": cutoff_ts.isoformat(), **m_t})
 
-        # 2. Secondary view: observed hourly medians.
         obs_h = test_hourly[test_hourly["t_actual_sec_median"].notna()].copy()
         if not obs_h.empty:
             obs_h["target_hour_utc"] = pd.to_datetime(obs_h["hour_utc"], utc=True).dt.floor("h")
