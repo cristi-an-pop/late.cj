@@ -1,0 +1,357 @@
+{
+  "n_reference_rows": 15612,
+  "features": {
+    "horizon_h": {
+      "mean": 3.5,
+      "std": 1.7078798261987462,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "corridor_cat": {
+      "mean": 1.23097617217525,
+      "std": 1.1059178322507606,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "route_type": {
+      "mean": 5.211375864719447,
+      "std": 4.325747502029173,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "corridor_distance_km": {
+      "mean": 5.900924238325382,
+      "std": 1.0508161001021639,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "t_gtfs_sec": {
+      "mean": 1511.8985395849347,
+      "std": 434.99174257631967,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "hour_local": {
+      "mean": 13.267102229054574,
+      "std": 4.803806860729121,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "hour_sin": {
+      "mean": -0.12184278450930783,
+      "std": 0.7444407933281438,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "hour_cos": {
+      "mean": -0.3642979669791462,
+      "std": 0.5461719852921898,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "dow_local": {
+      "mean": 3.209838585703305,
+      "std": 1.5981654813725468,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "dow_sin": {
+      "mean": 0.1307205152437441,
+      "std": 0.7303656981642105,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "dow_cos": {
+      "mean": -0.24104934264049802,
+      "std": 0.6256457056537156,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "is_weekend": {
+      "mean": 0.22943889315910837,
+      "std": 0.4204854487379447,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "service_id_cat": {
+      "mean": 0.3420445810914681,
+      "std": 0.671036738248089,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "is_rush_hour": {
+      "mean": 0.2786318216756341,
+      "std": 0.44834027804102805,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "is_am_rush": {
+      "mean": 0.14719446579554188,
+      "std": 0.3543110159842294,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "is_pm_rush": {
+      "mean": 0.13143735588009223,
+      "std": 0.3378888726380992,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "scheduled_trips_in_hour": {
+      "mean": 7.864719446579554,
+      "std": 3.023727908369217,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "is_ubb_semester": {
+      "mean": 1.0,
+      "std": 0.0,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "is_christmas_fair_peak": {
+      "mean": 0.1264411990776326,
+      "std": 0.3323565820585046,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "is_public_holiday": {
+      "mean": 0.0,
+      "std": 0.0,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "fc_temperature_2m": {
+      "mean": -0.24037919549064818,
+      "std": 1.9000922902237665,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "fc_precipitation": {
+      "mean": 0.032391749935946706,
+      "std": 0.10523102874088189,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "fc_precipitation_probability": {
+      "mean": 8.98597232897771,
+      "std": 21.171103244210773,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "fc_snowfall": {
+      "mean": 0.018733025877530108,
+      "std": 0.0716987963281443,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "fc_wind_speed_10m": {
+      "mean": 5.540885216500127,
+      "std": 3.7779068836991914,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "fc_visibility": {
+      "mean": 18276.55393287215,
+      "std": 7916.184651565288,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "fc_weather_code": {
+      "mean": 11.540161414296694,
+      "std": 23.897028126713035,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "fc_is_raining": {
+      "mean": 0.04086600051242634,
+      "std": 0.19798606341439054,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "fc_is_snowing": {
+      "mean": 0.08954650269023828,
+      "std": 0.2855401005337333,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "fc_is_freezing": {
+      "mean": 0.5952472457084295,
+      "std": 0.49085985311767044,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "fc_weather_missing": {
+      "mean": 0.0,
+      "std": 0.0,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "obs_temp_last_1h": {
+      "mean": -0.4838728435743362,
+      "std": 1.823988913292135,
+      "missing_rate": 0.008647194465795541,
+      "n_valid": 15477.0
+    },
+    "obs_precip_roll3h_sum": {
+      "mean": 0.012936202920830133,
+      "std": 0.03736415358301016,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "obs_snow_roll3h_sum": {
+      "mean": 0.00677811939533692,
+      "std": 0.02482755773707605,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "obs_is_wet_last_1h": {
+      "mean": 0.18389700230591852,
+      "std": 0.387412581767717,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "origin_delay_last_1h": {
+      "mean": -94.36178655952456,
+      "std": 374.86727389831753,
+      "missing_rate": 0.18351268255188316,
+      "n_valid": 12747.0
+    },
+    "origin_delay_last_2h": {
+      "mean": -84.03138031028043,
+      "std": 382.0844561838655,
+      "missing_rate": 0.22207276454009736,
+      "n_valid": 12145.0
+    },
+    "origin_delay_last_3h": {
+      "mean": -97.31894129300267,
+      "std": 377.10253165651784,
+      "missing_rate": 0.2717781193953369,
+      "n_valid": 11369.0
+    },
+    "origin_delay_roll3h_median": {
+      "mean": -124.4585856122473,
+      "std": 354.01650640900004,
+      "missing_rate": 0.16275941583397385,
+      "n_valid": 13071.0
+    },
+    "origin_delay_roll3h_p75": {
+      "mean": -25.955149595173467,
+      "std": 402.6275498143694,
+      "missing_rate": 0.16275941583397385,
+      "n_valid": 13071.0
+    },
+    "origin_delay_trend_1h_vs_3h": {
+      "mean": 27.5105972297053,
+      "std": 191.2914795805517,
+      "missing_rate": 0.18351268255188316,
+      "n_valid": 12747.0
+    },
+    "origin_trip_count_last_1h": {
+      "mean": 3.3797719702792723,
+      "std": 2.1563885683454638,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    },
+    "target_delay_lag_24h": {
+      "mean": -28.181672051773035,
+      "std": 407.7547179235991,
+      "missing_rate": 0.18216756341275941,
+      "n_valid": 12768.0
+    },
+    "target_delay_p75_lag_24h": {
+      "mean": 35.44714286492059,
+      "std": 431.60547428804165,
+      "missing_rate": 0.18216756341275941,
+      "n_valid": 12768.0
+    },
+    "target_delay_lag_48h": {
+      "mean": 12.966731483740691,
+      "std": 415.95072708344026,
+      "missing_rate": 0.37701767870868563,
+      "n_valid": 9726.0
+    },
+    "target_delay_lag_168h": {
+      "mean": NaN,
+      "std": 0.0,
+      "missing_rate": 1.0,
+      "n_valid": 0.0
+    },
+    "hist_corridor_hour_median": {
+      "mean": -42.74436069697272,
+      "std": 393.6310595261673,
+      "missing_rate": 0.03241096592364848,
+      "n_valid": 15106.0
+    },
+    "hist_corridor_hour_p75": {
+      "mean": 65.19491529748421,
+      "std": 453.3135191466331,
+      "missing_rate": 0.03241096592364848,
+      "n_valid": 15106.0
+    },
+    "hist_corridor_hour_count": {
+      "mean": 20.528439661798615,
+      "std": 21.227753936106293,
+      "missing_rate": 0.0,
+      "n_valid": 15612.0
+    }
+  },
+  "predictions": {
+    "q10": {
+      "mean": 1265.2107554738536,
+      "std": 310.17726739269034,
+      "p50": 1191.5694024270542,
+      "n_valid": 15612.0
+    },
+    "q25": {
+      "mean": 1340.2012980150141,
+      "std": 347.9895330918798,
+      "p50": 1272.1386600096023,
+      "n_valid": 15612.0
+    },
+    "q50": {
+      "mean": 1423.653194688595,
+      "std": 382.3778435155604,
+      "p50": 1369.8943271774363,
+      "n_valid": 15612.0
+    },
+    "q75": {
+      "mean": 1505.4736317122824,
+      "std": 413.0530013718504,
+      "p50": 1470.4456827063364,
+      "n_valid": 15612.0
+    },
+    "q80": {
+      "mean": 1530.2545680015312,
+      "std": 419.74057369865307,
+      "p50": 1508.196700076051,
+      "n_valid": 15612.0
+    },
+    "q90": {
+      "mean": 1587.5636445964863,
+      "std": 429.04765228681276,
+      "p50": 1554.978397868893,
+      "n_valid": 15612.0
+    },
+    "spread_q75_q50": {
+      "mean": 81.8204370236873,
+      "std": 64.83002335213928,
+      "p50": 66.74424740271331,
+      "n_valid": 15612.0
+    },
+    "spread_q90_q10": {
+      "mean": 322.35288912263246,
+      "std": 195.95341540971043,
+      "p50": 268.3845958844346,
+      "n_valid": 15612.0
+    }
+  },
+  "data_window": {
+    "source": "real",
+    "rule": "B",
+    "start_date_local": "2026-12-08",
+    "end_date_local": "2026-12-13",
+    "n_days": 6,
+    "n_clean_trips": 2602
+  }
+}
