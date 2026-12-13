@@ -124,8 +124,10 @@ uv run --no-sync pytest -v
 
 ---
 
-## 7. Team Ownership
+## 7. Team & Ownership
 
-- **Ingestion, GTFS Geometry & Labelling:** Cristian Pop (`src/ingest/`, `src/data/`, `src/labelling/`, `.github/workflows/collect.yml`, `notebooks/01_eda_and_labelling.ipynb`)
-- **Causal Features, Rolling Evaluation, Models & MLflow Packaging:** Razvan Pop (`src/features/`, `src/eval/`, `src/models/`, `src/registry/promote.py`, `notebooks/02_modeling_and_eval.ipynb`, `reports/benchmark_results.md`)
-- **MLflow Serving, Drift Monitoring, CI/CD, Streamlit App & Production Risks:** David Tripon (`src/registry/export_champion.py`, `src/serving/`, `src/monitoring/`, `app/streamlit_app.py`, `.github/workflows/ci.yml`, `.github/workflows/retrain.yml`, `docs/production_risks.md`)
+| Student | GitHub Handle | Primary Ownership |
+| :--- | :--- | :--- |
+| **Cristian-Andrei Pop** | [@cristi-an-pop](https://github.com/cristi-an-pop) | Ingestion, GTFS Geometry & Labelling (`src/ingest/`, `src/data/`, `src/labelling/`, `.github/workflows/collect.yml`, `notebooks/01_eda_and_labelling.ipynb`) |
+| **Razvan-Gabriel Pop** | [@razvangpop](https://github.com/razvangpop) | Causal Features, Rolling Evaluation, Models & MLflow Packaging (`src/features/`, `src/eval/`, `src/models/`, `src/registry/promote.py`, `notebooks/02_modeling_and_eval.ipynb`, `reports/benchmark_results.md`) |
+| **David-Gheorghe Tripon** | [@tripondavid](https://github.com/tripondavid) | MLflow Serving, Drift Monitoring, CI/CD, Streamlit App & Production Risks (`src/registry/export_champion.py`, `src/serving/`, `src/monitoring/`, `app/streamlit_app.py`, `.github/workflows/ci.yml`, `.github/workflows/retrain.yml`, `docs/production_risks.md`) |
