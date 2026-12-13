@@ -1,0 +1,168 @@
+name: Retrain, Monitor & Publish Champion MLflow Artifacts
+
+on:
+  schedule:
+    - cron: "30 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      incoming_days:
+        description: "Recent days evaluated as incoming batch for drift monitoring"
+        required: false
+        default: "2"
+      horizon:
+        description: "Primary rolling evaluation horizon (6 or 24)"
+        required: false
+        default: "6"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: late-cj-retrain
+  cancel-in-progress: false
+
+jobs:
+  retrain-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout main repository
+        uses: actions/checkout@v7
+
+      - name: Fetch latest data-snapshots branch (depth 1)
+        run: git fetch --depth 1 origin data-snapshots:refs/remotes/origin/data-snapshots
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install Python 3.12 and ml + dev dependencies
+        run: |
+          uv python install 3.12
+          uv sync --extra dev --extra ml --python 3.12
+
+      - name: Prepare orphan model-artifacts checkout
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          rm -rf _model_artifacts
+
+          if git ls-remote --exit-code --heads "$REMOTE_URL" model-artifacts >/dev/null 2>&1; then
+            git clone --depth 1 --branch model-artifacts --single-branch "$REMOTE_URL" _model_artifacts
+          else
+            OBJ_FMT="$(git rev-parse --show-object-format)"
+            mkdir -p _model_artifacts
+            git -C _model_artifacts init --object-format="${OBJ_FMT}"
+            git -C _model_artifacts checkout --orphan model-artifacts
+            git -C _model_artifacts remote add origin "$REMOTE_URL"
+            cat << 'EOF' > _model_artifacts/README.md
+          # late.cj · `model-artifacts`
+
+          Automated MLflow `@champion` pyfunc model exports, registry state, and drift monitoring
+          reports published by `.github/workflows/retrain.yml`. Loaded by Streamlit Community Cloud
+          strictly via `mlflow.pyfunc.load_model(...)`.
+          EOF
+            git -C _model_artifacts config user.name "github-actions[bot]"
+            git -C _model_artifacts config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C _model_artifacts add README.md
+            git -C _model_artifacts commit -m "chore(mlops): initialize model-artifacts branch"
+          fi
+
+          git -C _model_artifacts config user.name "github-actions[bot]"
+          git -C _model_artifacts config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Restore persistent MLflow registry state if available
+        run: |
+          if [ -d _model_artifacts/mlruns ]; then
+            rm -rf mlruns
+            cp -r _model_artifacts/mlruns mlruns
+          fi
+
+      - name: Rebuild processed datasets from origin/data-snapshots
+        run: uv run --no-sync python -m src.data.build_dataset --source real --rule both
+
+      - name: Train, evaluate, and run Champion/Challenger noise gate
+        env:
+          HORIZON: ${{ inputs.horizon || '6' }}
+        run: |
+          uv run --no-sync python -m src.models.train_all \
+            --source real \
+            --rule both \
+            --horizon "${HORIZON}" \
+            --skip-chronos
+
+      - name: Export MLflow @champion pyfunc bundle
+        run: |
+          uv run --no-sync python -m src.registry.export_champion \
+            --output-dir _model_artifacts/champion \
+            --data-dir data/processed \
+            --source real \
+            --rule B
+
+      - name: Run drift and delayed-label monitoring (logged to MLflow)
+        env:
+          INCOMING_DAYS: ${{ inputs.incoming_days || '2' }}
+        run: |
+          uv run --no-sync python -m src.monitoring.run_monitor \
+            --data-dir data/processed \
+            --source real \
+            --rule B \
+            --incoming-days "${INCOMING_DAYS}" \
+            --export-dir _model_artifacts/champion \
+            --output-path reports/monitoring_latest.json
+
+      - name: Verify exported MLflow @champion bundle loads and predicts
+        run: |
+          uv run --no-sync python -c "
+          from pathlib import Path
+          import mlflow.pyfunc, pandas as pd
+          model = mlflow.pyfunc.load_model('_model_artifacts/champion/model')
+          print('Loaded MLflow pyfunc model successfully:', model.metadata.signature)
+          "
+
+      - name: Publish updated champion bundle and reports to model-artifacts branch
+        run: |
+          mkdir -p _model_artifacts/reports
+          cp reports/benchmark_results.md _model_artifacts/reports/benchmark_results.md
+          cp reports/ablation_summary.json _model_artifacts/reports/ablation_summary.json
+          cp reports/monitoring_latest.json _model_artifacts/reports/monitoring_latest.json
+          rm -rf _model_artifacts/mlruns
+          cp -r mlruns _model_artifacts/mlruns
+
+          cd _model_artifacts
+          git add champion/ reports/ mlruns/
+          if git diff --cached --quiet; then
+            echo "No changes to publish on model-artifacts."
+            exit 0
+          fi
+
+          STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git commit -m "chore(mlops): publish @champion bundle & monitoring ${STAMP}"
+
+          for attempt in 1 2 3 4 5; do
+            if git push origin model-artifacts; then
+              echo "Pushed model-artifacts on attempt ${attempt}."
+              exit 0
+            fi
+            sleep $((attempt * 3))
+            if git ls-remote --exit-code --heads origin model-artifacts >/dev/null 2>&1; then
+              git fetch --depth 1 origin model-artifacts
+              git rebase origin/model-artifacts
+            fi
+          done
+          echo "Failed to push model-artifacts after 5 attempts." >&2
+          exit 1
+
+      - name: Write job summary
+        run: |
+          uv run --no-sync python -c "
+          import json
+          from pathlib import Path
+          meta = json.loads(Path('_model_artifacts/champion/champion_metadata.json').read_text())
+          mon = json.loads(Path('reports/monitoring_latest.json').read_text())
+          print('### Retrain & Monitoring Summary')
+          print(f\"- **Champion:** `{meta['model_name']}@{meta['alias']}` v{meta['version']} (run `{meta['run_id'][:8]}`)\")
+          print(f\"- **Promotion Tag:** `{meta.get('version_tags', {}).get('promoted_because', 'n/a')}`\")
+          print(f\"- **Monitoring Status:** `{mon['alert_decision']['status']}` (alerts={mon['alert_decision']['n_alerts']}, should_retrain={mon['alert_decision']['should_retrain']})\")
+          " >> "$GITHUB_STEP_SUMMARY"

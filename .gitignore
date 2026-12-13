@@ -236,4 +236,7 @@ data/gtfs/
 mlruns/
 mlartifacts/
 _data_snapshots/
+_model_artifacts/
+artifacts/
+.cache/
 .DS_Store

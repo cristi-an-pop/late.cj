@@ -1,0 +1,43 @@
+name: CI — Lint, Unit & MLflow Staging Gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: late-cj-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  staging-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Fetch latest GTFS snapshot ref (depth 1)
+        run: |
+          if git ls-remote --exit-code --heads origin data-snapshots >/dev/null 2>&1; then
+            git fetch --depth 1 origin data-snapshots:refs/remotes/origin/data-snapshots
+          fi
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install Python 3.12 and dev + ml dependencies
+        run: |
+          uv python install 3.12
+          uv sync --extra dev --extra ml --python 3.12
+
+      - name: Lint code with ruff
+        run: uv run --no-sync ruff check src tests app
+
+      - name: Run unit, leakage, MLflow staging, HTTP /invocations & monitoring tests
+        run: uv run --no-sync pytest -v -m "not slow_snapshot"
