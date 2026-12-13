@@ -7,8 +7,11 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import mlflow
+import mlflow.pyfunc
 import numpy as np
 import pandas as pd
+from mlflow.exceptions import MlflowException
 
 from src.data.build_dataset import build_dataset
 from src.data.gtfs_schedule import GTFSSchedule, load_gtfs_schedule
@@ -17,6 +20,7 @@ from src.eval.splits import generate_rolling_cutoffs, rolling_test
 from src.features.build_features import (
     CLEAN_REAL_START_DATE,
     FEATURE_COLUMNS,
+    build_inference_table_at_cutoff,
     build_training_table_at_cutoff,
     filter_clean_real,
 )
@@ -35,9 +39,11 @@ from src.registry.promote import (
     DEFAULT_EXPERIMENT_NAME,
     DEFAULT_MODEL_NAME,
     DEFAULT_TRACKING_URI,
+    HEAD_TO_HEAD_METRIC,
     compute_promotion_noise,
     configure_mlflow,
     log_forecaster_run,
+    log_run_metric_latest,
     promote_if_better,
 )
 
@@ -428,9 +434,117 @@ def _run_rule_sensitivity(
     return {"median_abs_p75_diff_sec": med_diff, "models": sens_models}
 
 
+def _evaluate_existing_champion_on_cutoffs(
+    model_name: str,
+    cutoffs: list[pd.Timestamp],
+    trips_df: pd.DataFrame,
+    hourly_df: pd.DataFrame,
+    weather_df: pd.DataFrame,
+    schedule: GTFSSchedule,
+    cfg: dict[str, Any],
+    horizon_hours: int,
+    raw_fc_df: pd.DataFrame | None,
+    calendar_df: pd.DataFrame,
+    client: mlflow.MlflowClient | None = None,
+) -> dict[str, Any] | None:
+    """Load the active @champion pyfunc model and score it on the exact candidate cutoffs."""
+    c = client or mlflow.MlflowClient()
+    try:
+        champ_mv = c.get_model_version_by_alias(model_name, "champion")
+    except MlflowException:
+        return None
+
+    try:
+        champ_model = mlflow.pyfunc.load_model(f"models:/{model_name}@champion")
+
+        def _champ_forecast_fn(
+            cutoff_utc: pd.Timestamp,
+            h_hours: int,
+            hist_trips: pd.DataFrame,
+            _hist_hourly: pd.DataFrame,
+        ) -> pd.DataFrame:
+            inf_df = build_inference_table_at_cutoff(
+                cutoff_utc=cutoff_utc,
+                horizon_hours=h_hours,
+                trips_history_df=hist_trips,
+                weather_hourly_df=weather_df,
+                schedule=schedule,
+                cfg=cfg,
+                raw_forecasts_df=raw_fc_df,
+                calendar_df=calendar_df,
+            )
+            preds = champ_model.predict(inf_df[FEATURE_COLUMNS])
+            out = inf_df[["corridor_id", "target_hour_utc", "horizon_h"]].reset_index(drop=True)
+            return pd.concat([out, preds[QUANTILE_COLS].reset_index(drop=True)], axis=1)
+
+        res = rolling_test(_champ_forecast_fn, trips_df, hourly_df, cutoffs, horizon_hours=horizon_hours)
+    except (MlflowException, ValueError, KeyError, TypeError) as exc:
+        logger.warning(
+            "Existing @champion v%s could not be scored head-to-head (%s); falling back to stored metric.",
+            champ_mv.version,
+            exc,
+        )
+        return None
+
+    p75 = res["trip_overall"].get("pinball_p75")
+    per_cutoff = _df_to_records(res["trip_per_cutoff"])
+    if p75 is None or not np.isfinite(float(p75)) or not per_cutoff:
+        logger.warning(
+            "Existing @champion v%s produced no finite trip scores on current cutoffs; falling back.",
+            champ_mv.version,
+        )
+        return None
+
+    return {
+        "champion_version": str(champ_mv.version),
+        "champion_run_id": str(champ_mv.run_id),
+        "trip_pinball_p75": float(p75),
+        "trip_per_cutoff": per_cutoff,
+    }
+
+
+def _resolve_gate_comparison(
+    best_model_out: dict[str, Any],
+    baseline_model_out: dict[str, Any],
+    champ_eval: dict[str, Any] | None,
+) -> tuple[str, float, dict[str, Any]]:
+    """Select head-to-head or initial-champion gate metric and paired noise std."""
+    cand_p75 = float(best_model_out["trip_overall"]["pinball_p75"])
+    if champ_eval is not None:
+        cand_by_cutoff = {
+            str(r["cutoff_utc"]): float(r["pinball_p75"]) for r in best_model_out["trip_per_cutoff"]
+        }
+        champ_by_cutoff = {
+            str(r["cutoff_utc"]): float(r["pinball_p75"]) for r in champ_eval["trip_per_cutoff"]
+        }
+        shared = [c for c in cand_by_cutoff if c in champ_by_cutoff]
+        if shared:
+            noise_std = compute_promotion_noise(
+                [champ_by_cutoff[c] for c in shared],
+                [cand_by_cutoff[c] for c in shared],
+            )
+            return (
+                HEAD_TO_HEAD_METRIC,
+                noise_std,
+                {
+                    "head_to_head": True,
+                    "champion_eval_pinball_p75": float(champ_eval["trip_pinball_p75"]),
+                    "candidate_eval_pinball_p75": cand_p75,
+                    "n_shared_cutoffs": len(shared),
+                },
+            )
+
+    cand_scores = [r["pinball_p75"] for r in best_model_out["trip_per_cutoff"]]
+    base_scores = [r["pinball_p75"] for r in baseline_model_out["trip_per_cutoff"]]
+    noise_std = compute_promotion_noise(base_scores, cand_scores)
+    return "trip_pinball_p75", noise_std, {"head_to_head": False}
+
+
 def _package_and_gate_champion(
     models_out: dict[str, Any],
     trips_df: pd.DataFrame,
+    hourly_df: pd.DataFrame,
+    cutoffs: list[pd.Timestamp],
     weather_df: pd.DataFrame,
     schedule: GTFSSchedule,
     cfg: dict[str, Any],
@@ -467,19 +581,44 @@ def _package_and_gate_champion(
     }
     pyfunc_model = LateCJForecaster(fitted_lgbm, corridor_gtfs_map=corridor_gtfs)
 
-    champ_scores = [r["pinball_p75"] for r in models_out[best_lgbm_name]["trip_per_cutoff"]]
-    base_scores = [r["pinball_p75"] for r in models_out["historical_quantiles"]["trip_per_cutoff"]]
-    noise_std = compute_promotion_noise(base_scores, champ_scores)
+    champ_eval = (
+        _evaluate_existing_champion_on_cutoffs(
+            model_name=model_name,
+            cutoffs=cutoffs,
+            trips_df=trips_df,
+            hourly_df=hourly_df,
+            weather_df=weather_df,
+            schedule=schedule,
+            cfg=cfg,
+            horizon_hours=horizon_hours,
+            raw_fc_df=raw_fc_df,
+            calendar_df=calendar_df,
+        )
+        if register_model
+        else None
+    )
+    gate_metric, noise_std, h2h_meta = _resolve_gate_comparison(
+        models_out[best_lgbm_name], models_out["historical_quantiles"], champ_eval
+    )
     min_gain = 2.0 * noise_std
+
+    deploy_metrics: dict[str, Any] = {
+        "trip_pinball_p75": models_out[best_lgbm_name]["trip_overall"]["pinball_p75"],
+        "trip_pinball_p80": models_out[best_lgbm_name]["trip_overall"]["pinball_p80"],
+        "trip_mae": models_out[best_lgbm_name]["trip_overall"]["mae"],
+        "hourly_pinball_p75": models_out[best_lgbm_name]["hourly_overall"]["pinball_p75"],
+    }
+    if h2h_meta["head_to_head"] and champ_eval is not None:
+        deploy_metrics[HEAD_TO_HEAD_METRIC] = h2h_meta["candidate_eval_pinball_p75"]
+        log_run_metric_latest(
+            run_id=champ_eval["champion_run_id"],
+            metric=HEAD_TO_HEAD_METRIC,
+            value=champ_eval["trip_pinball_p75"],
+        )
 
     deploy_run_id = log_forecaster_run(
         run_name=f"deployable_{best_lgbm_name}_{source}",
-        metrics={
-            "trip_pinball_p75": models_out[best_lgbm_name]["trip_overall"]["pinball_p75"],
-            "trip_pinball_p80": models_out[best_lgbm_name]["trip_overall"]["pinball_p80"],
-            "trip_mae": models_out[best_lgbm_name]["trip_overall"]["mae"],
-            "hourly_pinball_p75": models_out[best_lgbm_name]["hourly_overall"]["pinball_p75"],
-        },
+        metrics=deploy_metrics,
         params={
             "deployable_model": best_lgbm_name,
             "target_mode": target_mode,
@@ -488,7 +627,7 @@ def _package_and_gate_champion(
             "rule": primary_rule,
             "quantiles": QUANTILE_COLS,
         },
-        tags={**common_tags, "deployable": "true"},
+        tags={**common_tags, "deployable": "true", "head_to_head_gate": str(h2h_meta["head_to_head"])},
         python_model=pyfunc_model,
         input_example=full_train[FEATURE_COLUMNS].head(5),
     )
@@ -496,7 +635,7 @@ def _package_and_gate_champion(
     if register_model:
         gate_res = promote_if_better(
             candidate_run_id=deploy_run_id,
-            metric="trip_pinball_p75",
+            metric=gate_metric,
             min_gain=min_gain,
             name=model_name,
             higher_is_better=False,
@@ -514,6 +653,7 @@ def _package_and_gate_champion(
         "deploy_run_id": deploy_run_id,
         "noise_std": float(noise_std),
         "min_gain": float(min_gain),
+        **h2h_meta,
         **gate_res,
     }
 
@@ -604,7 +744,7 @@ def run_benchmark(
         else None
     )
     champion_gate = _package_and_gate_champion(
-        models_out, trips_df, weather_df, schedule, cfg, horizon_hours,
+        models_out, trips_df, hourly_df, cutoffs, weather_df, schedule, cfg, horizon_hours,
         raw_fc_df, calendar_df, source, primary_rule, common_tags, model_name, register_model,
     )
 

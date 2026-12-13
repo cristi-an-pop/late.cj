@@ -1,0 +1,13 @@
+# Lightweight serving dependencies for Streamlit Community Cloud (< 1 GB RAM).
+# Deliberately excludes PyTorch and chronos-forecasting (benchmark-only).
+mlflow>=3.18,<4
+lightgbm>=4.5
+scikit-learn>=1.5
+pandas>=2.2
+numpy>=1.26
+pyarrow>=17.0
+pyyaml>=6.0
+requests>=2.32
+tzdata>=2024.1
+streamlit>=1.40
+plotly>=5.24

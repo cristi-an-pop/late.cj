@@ -17,6 +17,7 @@ os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 DEFAULT_TRACKING_URI = "sqlite:///mlruns/mlflow.db"
 DEFAULT_EXPERIMENT_NAME = "late-cj-phase2"
 DEFAULT_MODEL_NAME = "late-cj-forecaster"
+HEAD_TO_HEAD_METRIC = "eval_window_trip_pinball_p75"
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,19 @@ def log_forecaster_run(
             mlflow.pyfunc.log_model(**log_kwargs)
 
         return str(run.info.run_id)
+
+
+def log_run_metric_latest(
+    run_id: str,
+    metric: str,
+    value: float,
+    client: mlflow.MlflowClient | None = None,
+) -> None:
+    """Log a metric to an existing MLflow run with an incrementing step so it becomes latest."""
+    c = client or mlflow.MlflowClient()
+    history = c.get_metric_history(run_id, metric)
+    next_step = (max(int(entry.step) for entry in history) + 1) if history else 0
+    c.log_metric(run_id, metric, float(value), step=next_step)
 
 
 def promote_if_better(

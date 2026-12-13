@@ -44,6 +44,9 @@ packages = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = [
+    "slow_snapshot: integration tests that stream full git origin/data-snapshots archives",
+]
 
 [tool.ruff]
 line-length = 100

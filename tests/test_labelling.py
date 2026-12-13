@@ -302,6 +302,7 @@ def test_cluj_terminus_line24b_and_compare_and_schema_parity(cluj_schedule, tmp_
     assert pq.read_table(real_out / "weather_hourly.parquet").schema.equals(WEATHER_HOURLY_SCHEMA)
 
 
+@pytest.mark.slow_snapshot
 def test_snapshot_loaders_work_from_notebooks_cwd(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir("notebooks")
     cfg = load_config("../configs/routes.yaml")
