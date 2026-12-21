@@ -1,0 +1,72 @@
+artifact_path: file:///home/runner/work/late.cj/late.cj/mlruns/mlartifacts/models/m-4c8625eca31a4eb8b4ec55299c3c7a21/artifacts
+flavors:
+  python_function:
+    cloudpickle_version: 3.1.3
+    code: null
+    env:
+      conda: conda.yaml
+      virtualenv: python_env.yaml
+    loader_module: mlflow.pyfunc.model
+    python_model: python_model.pkl
+    python_version: 3.12.16
+    streamable: false
+is_signature_from_type_hint: false
+mlflow_version: 3.18.0
+model_id: m-4c8625eca31a4eb8b4ec55299c3c7a21
+model_size_bytes: 1296146
+model_uuid: m-4c8625eca31a4eb8b4ec55299c3c7a21
+prompts: null
+run_id: 90a108e09e4d4cd98a1aa11ca00ba6d8
+saved_input_example_info:
+  artifact_path: input_example.json
+  pandas_orient: split
+  serving_input_path: serving_input_example.json
+  type: dataframe
+signature:
+  inputs: '[{"type": "double", "name": "horizon_h", "required": true}, {"type": "double",
+    "name": "corridor_cat", "required": true}, {"type": "double", "name": "route_type",
+    "required": true}, {"type": "double", "name": "corridor_distance_km", "required":
+    true}, {"type": "double", "name": "t_gtfs_sec", "required": true}, {"type": "double",
+    "name": "hour_local", "required": true}, {"type": "double", "name": "hour_sin",
+    "required": true}, {"type": "double", "name": "hour_cos", "required": true}, {"type":
+    "double", "name": "dow_local", "required": true}, {"type": "double", "name": "dow_sin",
+    "required": true}, {"type": "double", "name": "dow_cos", "required": true}, {"type":
+    "double", "name": "is_weekend", "required": true}, {"type": "double", "name":
+    "service_id_cat", "required": true}, {"type": "double", "name": "is_rush_hour",
+    "required": true}, {"type": "double", "name": "is_am_rush", "required": true},
+    {"type": "double", "name": "is_pm_rush", "required": true}, {"type": "double",
+    "name": "scheduled_trips_in_hour", "required": true}, {"type": "double", "name":
+    "is_ubb_semester", "required": true}, {"type": "double", "name": "is_christmas_fair_peak",
+    "required": true}, {"type": "double", "name": "is_public_holiday", "required":
+    true}, {"type": "double", "name": "fc_temperature_2m", "required": true}, {"type":
+    "double", "name": "fc_precipitation", "required": true}, {"type": "double", "name":
+    "fc_precipitation_probability", "required": true}, {"type": "double", "name":
+    "fc_snowfall", "required": true}, {"type": "double", "name": "fc_wind_speed_10m",
+    "required": true}, {"type": "double", "name": "fc_visibility", "required": true},
+    {"type": "double", "name": "fc_weather_code", "required": true}, {"type": "double",
+    "name": "fc_is_raining", "required": true}, {"type": "double", "name": "fc_is_snowing",
+    "required": true}, {"type": "double", "name": "fc_is_freezing", "required": true},
+    {"type": "double", "name": "fc_weather_missing", "required": true}, {"type": "double",
+    "name": "obs_temp_last_1h", "required": false}, {"type": "double", "name": "obs_precip_roll3h_sum",
+    "required": true}, {"type": "double", "name": "obs_snow_roll3h_sum", "required":
+    true}, {"type": "double", "name": "obs_is_wet_last_1h", "required": true}, {"type":
+    "double", "name": "origin_delay_last_1h", "required": false}, {"type": "double",
+    "name": "origin_delay_last_2h", "required": false}, {"type": "double", "name":
+    "origin_delay_last_3h", "required": false}, {"type": "double", "name": "origin_delay_roll3h_median",
+    "required": false}, {"type": "double", "name": "origin_delay_roll3h_p75", "required":
+    false}, {"type": "double", "name": "origin_delay_trend_1h_vs_3h", "required":
+    false}, {"type": "double", "name": "origin_trip_count_last_1h", "required": true},
+    {"type": "double", "name": "target_delay_lag_24h", "required": false}, {"type":
+    "double", "name": "target_delay_p75_lag_24h", "required": false}, {"type": "double",
+    "name": "target_delay_lag_48h", "required": false}, {"type": "double", "name":
+    "target_delay_lag_168h", "required": false}, {"type": "double", "name": "hist_corridor_hour_median",
+    "required": false}, {"type": "double", "name": "hist_corridor_hour_p75", "required":
+    false}, {"type": "double", "name": "hist_corridor_hour_count", "required": true}]'
+  outputs: '[{"type": "double", "name": "q10", "required": true}, {"type": "double",
+    "name": "q25", "required": true}, {"type": "double", "name": "q50", "required":
+    true}, {"type": "double", "name": "q75", "required": true}, {"type": "double",
+    "name": "q80", "required": true}, {"type": "double", "name": "q90", "required":
+    true}]'
+  params: null
+type_hint_from_example: false
+utc_time_created: '2026-12-21 11:17:31.942700'
