@@ -1,49 +1,49 @@
 # Benchmark Results — `late.cj` (real · Rule B)
 
-- **Cutoffs (H=6h):** 20 (2026-12-15T02:00:00+00:00 -> 2026-12-21T08:00:00+00:00)
-- **Clean Trips:** 5899 | **Observed Corridor-Hours:** 971
+- **Cutoffs (H=6h):** 20 (2026-12-22T02:00:00+00:00 -> 2026-12-28T08:00:00+00:00)
+- **Clean Trips:** 8611 | **Observed Corridor-Hours:** 1465
 
 ## 1. Trip-Level Primary Benchmark (Commuter Decision View, seconds)
 
 | Model | Pinball P75 | Pinball P80 | MAE | RMSE | P90 Err | WPE | MASE | Late@P75 | Rush Pinball P75 | Rush Late@P75 |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `gtfs_timetable` | 135.3 | 133.3 | 291.5 | 389.7 | 596.0 | +0.028 | 1.955 | 42.0% | 204.2 | 62.2% |
-| `historical_quantiles` | 61.2 | 56.1 | 139.7 | 214.7 | 327.2 | -0.017 | 0.937 | 33.2% | 86.9 | 22.9% |
-| `seasonal_naive_24h` | 79.7 | 74.0 | 180.0 | 268.4 | 404.8 | +0.009 | 1.208 | 33.9% | 106.6 | 37.5% |
-| `lgbm_trip_residual` | 59.9 | 53.7 | 135.3 | 202.0 | 304.1 | -0.013 | 0.907 | 31.6% | 87.2 | 26.0% |
-| `lgbm_trip_raw` | 58.8 | 52.4 | 135.1 | 201.7 | 310.1 | -0.013 | 0.906 | 30.7% | 81.5 | 26.0% |
-| `lgbm_hourly_residual` | 64.8 | 59.4 | 137.1 | 205.1 | 313.8 | -0.018 | 0.920 | 41.4% | 88.9 | 34.2% |
+| `gtfs_timetable` | 87.4 | 74.4 | 304.1 | 385.5 | 638.4 | +0.209 | 2.185 | 17.1% | 81.8 | 23.4% |
+| `historical_quantiles` | 80.1 | 70.1 | 207.1 | 289.9 | 495.7 | +0.140 | 1.488 | 6.9% | 142.7 | 4.3% |
+| `seasonal_naive_24h` | 47.8 | 43.5 | 115.0 | 177.5 | 247.4 | +0.030 | 0.826 | 25.5% | 55.6 | 23.2% |
+| `lgbm_trip_residual` | 45.2 | 41.2 | 106.8 | 155.3 | 226.6 | +0.038 | 0.767 | 16.2% | 61.6 | 7.7% |
+| `lgbm_trip_raw` | 47.7 | 44.5 | 111.4 | 162.0 | 236.3 | +0.047 | 0.800 | 13.9% | 67.1 | 8.0% |
+| `lgbm_hourly_residual` | 43.1 | 39.6 | 105.6 | 152.1 | 223.0 | +0.036 | 0.758 | 21.7% | 57.0 | 12.0% |
 
 ## 2. Hourly-Median Secondary Benchmark (Native Time-Series Parity, seconds)
 
 | Model | Pinball P75 | Pinball P80 | MAE | RMSE | WPE | MASE | Late@P75 | Rush Pinball P75 |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `gtfs_timetable` | 123.4 | 118.7 | 293.9 | 381.6 | +0.069 | 1.971 | 32.8% | 194.6 |
-| `historical_quantiles` | 42.0 | 38.4 | 98.4 | 160.9 | -0.019 | 0.660 | 29.2% | 70.1 |
-| `seasonal_naive_24h` | 62.7 | 57.6 | 144.6 | 224.2 | +0.017 | 0.970 | 29.6% | 89.0 |
-| `lgbm_trip_residual` | 42.9 | 37.7 | 96.9 | 151.2 | -0.012 | 0.650 | 27.1% | 70.8 |
-| `lgbm_trip_raw` | 41.4 | 37.2 | 94.6 | 147.9 | -0.011 | 0.635 | 24.4% | 65.7 |
-| `lgbm_hourly_residual` | 45.3 | 41.2 | 97.4 | 153.5 | -0.016 | 0.653 | 40.3% | 69.0 |
+| `gtfs_timetable` | 88.3 | 73.5 | 325.3 | 406.0 | +0.255 | 2.337 | 10.4% | 81.4 |
+| `historical_quantiles` | 69.8 | 61.5 | 176.6 | 259.0 | +0.133 | 1.269 | 3.0% | 132.9 |
+| `seasonal_naive_24h` | 38.6 | 35.2 | 90.5 | 161.9 | +0.028 | 0.650 | 21.0% | 48.9 |
+| `lgbm_trip_residual` | 37.3 | 34.9 | 79.9 | 132.6 | +0.033 | 0.574 | 11.3% | 57.7 |
+| `lgbm_trip_raw` | 39.2 | 37.3 | 83.7 | 137.9 | +0.042 | 0.601 | 8.3% | 61.1 |
+| `lgbm_hourly_residual` | 33.7 | 31.9 | 80.8 | 131.6 | +0.034 | 0.580 | 16.6% | 53.0 |
 
 ## 3. Next-Day Horizon Check (H=24h)
 
 | Model | Trip Pinball P75 | Trip MAE | Hourly Pinball P75 | Hourly MAE |
 | :--- | ---: | ---: | ---: | ---: |
-| `gtfs_timetable` | 134.3 | 293.6 | 121.8 | 297.9 |
-| `historical_quantiles` | 60.6 | 138.3 | 41.6 | 97.4 |
-| `lgbm_trip_residual` | 59.2 | 134.9 | 41.8 | 95.5 |
+| `gtfs_timetable` | 87.9 | 307.6 | 89.3 | 330.3 |
+| `historical_quantiles` | 79.0 | 204.3 | 68.0 | 171.7 |
+| `lgbm_trip_residual` | 49.7 | 127.6 | 41.8 | 99.6 |
 
 ## 4. Rule B vs. Rule A Sensitivity Check
 
-- **GTFS / Top Models on Rule A vs Rule B:** median |P75_B - P75_A| across paired forecasts: **16.27 s**
+- **GTFS / Top Models on Rule A vs Rule B:** median |P75_B - P75_A| across paired forecasts: **14.18 s**
 
 | Model | Rule B Trip Pinball P75 | Rule A Trip Pinball P75 | Rule B Hourly Pinball P75 | Rule A Hourly Pinball P75 |
 | :--- | ---: | ---: | ---: | ---: |
-| `gtfs_timetable` | 135.3 | 136.1 | 123.4 | 124.4 |
-| `lgbm_trip_residual` | 59.9 | 59.7 | 42.9 | 41.8 |
+| `gtfs_timetable` | 87.4 | 87.5 | 88.3 | 88.1 |
+| `lgbm_trip_residual` | 45.2 | 45.7 | 37.3 | 37.5 |
 
 ## 5. MLflow Packaging & Champion Gate
 
-- **Selected Deployable Model:** `lgbm_trip_raw`
-- **Noise Margin (`2 * std` across cutoffs):** `15.70 s`
-- **Gate Result:** `promoted=False` (rejected: eval_window_trip_pinball_p75 58.789 vs 62.698 (v1), gain 3.909 <= min_gain 15.697)
+- **Selected Deployable Model:** `lgbm_hourly_residual`
+- **Noise Margin (`2 * std` across cutoffs):** `44.50 s`
+- **Gate Result:** `promoted=False` (rejected: eval_window_trip_pinball_p75 43.098 vs 72.390 (v1), gain 29.292 <= min_gain 44.498)
